@@ -20,17 +20,17 @@ TRAIN_CONFIG = {
 
     # ===== 日志 / 输出目录 =====
     "project": None,  # 指定保存工程根目录；None 用默认 runs/detect
-    "name": "yolo26n_p2_640sz",  # 本次实验子目录名
+    "name": "yolo26n_640sz_noNwD",  # 本次实验子目录名
     "exist_ok": False,  # 目录已存在时是否覆盖；False 会自动加后缀
     "verbose": True,  # 是否打印详细日志
 
     # ===== 训练策略 / 优化器 =====
-    "pretrained": True,  # 是否加载预训练权重（如果 model 支持）
-    "optimizer": "auto",  # 优化器类型，"auto" 让框架自动选择
+    "pretrained": False,  # 是否加载预训练权重（如果 model 支持）
+    "optimizer": "MuSGD",  # 优化器类型，"auto" 让框架自动选择
 
     # ===== 随机数 / 复现性 =====
     "seed": 0,  # 随机种子，方便复现实验
-    "deterministic": True,  # 是否开启确定性模式（更可复现，可能稍慢）
+    "deterministic": False,  # 是否开启确定性模式（更可复现，可能稍慢）
 
     # ===== 高级：可按需打开，没写的都走默认 =====
     # "cos_lr": False,          # 是否使用余弦退火学习率
@@ -49,6 +49,7 @@ TRAIN_CONFIG = {
     "scale": 0.5,             # 缩放范围
     "fliplr": 0.5,            # 左右翻转概率
     "mosaic": 1,            # mosaic 增强强度；建议先用 0.5 平衡速度/效果
+    # "close_mosaic": 10,     # 在最后 n 个 epoch 关闭 Mosaic
     # ===== 额外推荐的数据增强（从轻量开始）=====
     # "mixup": 0.1,            # MixUp 概率
     # "cutmix": 0.1,           # CutMix 概率
@@ -57,5 +58,5 @@ TRAIN_CONFIG = {
     # "perspective": 0.0005,  # 透视变换强度（默认通常很小）
     
     # ===== 自定义损失函数参数 =====
-    "iou_ratio": 0.5,         # CIoU 和 NWD 损失的权重比例 (L_iou = iou_ratio * L_CIoU + (1 - iou_ratio) * NWDLoss)
+    "iou_ratio": 1,         # CIoU 和 NWD 损失的权重比例 (L_iou = iou_ratio * L_CIoU + (1 - iou_ratio) * NWDLoss)
 }
