@@ -28,7 +28,7 @@ def parse_args():
     p.add_argument(
         "--weights",
         type=str,
-        default="runs/detect/yolo26n_640sz2/weights/best.pt",
+        default="runs/detect/yolo26!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!/yolo26n_640sz_noNwD!!!0.442/weights/last.pt",
         help="权重路径，如 best.pt 或 last.pt",
     )
     p.add_argument(
@@ -47,13 +47,13 @@ def parse_args():
     p.add_argument(
         "--batch",
         type=int,
-        default=8,
+        default=16,
         help="验证时的 batch size",
     )
     p.add_argument(
         "--imgsz",
         type=int,
-        default=1280,
+        default=640,
         help="输入尺寸，建议与训练时一致",
     )
     p.add_argument(
@@ -71,7 +71,7 @@ def parse_args():
     p.add_argument(
         "--conf",
         type=float,
-        default=0.5,
+        default=0.6,
         help="置信度阈值，低于此的检测不参与评估；看图时可改为 0.5",
     )
     return p.parse_args()
