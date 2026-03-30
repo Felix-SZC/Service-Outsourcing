@@ -1,0 +1,56 @@
+# =============================================================================
+# VisDrone 官方 10 类 -> 方案 A 7 类（易混淆类别合并，供参赛文档附录引用）
+# =============================================================================
+# 【赛题核对】提交前请自行确认：本届比赛是否允许非官方 10 类评估、指标口径
+#   （mAP 是否在合并后类别空间上报）。以大赛简章为准。
+#
+# 【合并理由摘要】
+# - pedestrian + people：航拍下单人/人群边界模糊，PR 曲线与 mAP 接近，降混淆。
+# - van + truck：俯视外观与尺度相近，PR 几乎重叠，合并提高有效样本量。
+# - tricycle + awning-tricycle：同属三轮，后者样本极少，合并缓解长尾。
+# - 保留 car / bus / motor / bicycle：car 为主类不宜稀释；bus 相对可区分。
+#
+# 【对性能的影响（撰写说明时可引用）】
+# - 预期：长尾类有效样本增加、类间混淆减少，mAP 可能略升或持平；细粒度语义下降。
+# - 建议：同时报告合并前(10类)与合并后(7类)结果时，注明标签空间与评估协议。
+# =============================================================================
+
+schema: visdrone_plan_a_merge7
+source_dataset: VisDrone2019-DET (YOLO format, ultralytics names order)
+old_nc: 10
+new_nc: 7
+
+# 原类 id（与 code/VisDrone.yaml 中 names 一致）
+old_names:
+  0: pedestrian
+  1: people
+  2: bicycle
+  3: car
+  4: van
+  5: truck
+  6: tricycle
+  7: awning-tricycle
+  8: bus
+  9: motor
+
+new_names:
+  0: person
+  1: bicycle
+  2: car
+  3: freight_vehicle
+  4: tricycle
+  5: bus
+  6: motor
+
+# 每个旧 id 映射到的新 id
+old_id_to_new_id:
+  0: 0   # pedestrian -> person
+  1: 0   # people -> person
+  2: 1   # bicycle
+  3: 2   # car
+  4: 3   # van -> freight_vehicle
+  5: 3   # truck -> freight_vehicle
+  6: 4   # tricycle (merged canopy variant below)
+  7: 4   # awning-tricycle -> tricycle
+  8: 5   # bus
+  9: 6   # motor

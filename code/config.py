@@ -10,11 +10,11 @@ TRAIN_CONFIG = {
     "data": "VisDrone.yaml",  # 数据集配置文件路径
     "epochs": 100,  # 训练轮数
     "batch": 16,  # batch size
-    "imgsz": 640,  # 输入图片尺寸
+    "imgsz": 1280,  # 输入图片尺寸
 
     # ===== 速度 / 资源相关 =====
     "cache": True,  # 是否缓存数据到内存/硬盘，加速训练
-    "workers": 16,  # dataloader 线程数
+    "workers": 4,  # dataloader 线程数
     "device": '0',  # 使用的 GPU 编号，'0,1' 表示使用 0 号和 1 号两张卡
     "amp": True,  # 自动混合精度训练，一般显存更省、速度更快
 
@@ -59,4 +59,23 @@ TRAIN_CONFIG = {
     
     # ===== 自定义损失函数参数 =====
     "iou_ratio": 1,         # CIoU 和 NWD 损失的权重比例 (L_iou = iou_ratio * L_CIoU + (1 - iou_ratio) * NWDLoss)
+}
+
+# predict_infer.py 使用：改这里即可指定推理输入与权重；命令行参数会覆盖同名字段。
+# Windows 绝对路径示例: r"D:\data\a.jpg" 或 "D:/data/a.jpg"（不要写 "D:\..." 普通字符串，\ 会被当成转义）
+PREDICT_CONFIG = {
+    # ===== 待推理：相对 code 目录推荐正斜杠；绝对路径用 r"..." 或 D:/... =====
+    "source": "datasets/datasets/VisDrone/images/train/0000072_05827_d_0000009.jpg",
+    # 权重：相对 code 目录或绝对路径
+    "weights": "runs/detect/yolo26!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!/yolo26n_p2_mseaf_640sz_noNwD!!!0.447_0.469/weights/best.pt",
+    "imgsz": 640,
+    "conf": 0.25,
+    "iou": 0.7,
+    "device": "0",
+    "project": "runs/predict_infer",  # 相对 code 目录；也可写绝对路径
+    "name": "exp",
+    "exist_ok": False,
+    "no_save": False,
+    "show": False,
+    "stream": False,
 }
