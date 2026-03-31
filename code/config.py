@@ -7,20 +7,20 @@
 
 TRAIN_CONFIG = {
     # ===== 基本必需参数 =====
-    "data": "VisDrone.yaml",  # 数据集配置文件路径
-    "epochs": 100,  # 训练轮数
-    "batch": 16,  # batch size
-    "imgsz": 1280,  # 输入图片尺寸
+    "data": "VisDrone_merge7.yaml",  # 数据集配置文件路径
+    "epochs": 200,  # 训练轮数（配合 patience 提前停止）
+    "batch": 8,  # batch size
+    "imgsz": 1024,  # 输入图片尺寸（32 的倍数，减少 stride 对齐告警）
 
     # ===== 速度 / 资源相关 =====
     "cache": True,  # 是否缓存数据到内存/硬盘，加速训练
-    "workers": 4,  # dataloader 线程数
+    "workers": 8,  # dataloader 线程数
     "device": '0',  # 使用的 GPU 编号，'0,1' 表示使用 0 号和 1 号两张卡
     "amp": True,  # 自动混合精度训练，一般显存更省、速度更快
 
     # ===== 日志 / 输出目录 =====
     "project": None,  # 指定保存工程根目录；None 用默认 runs/detect
-    "name": "yolo26n_640sz_noNwD",  # 本次实验子目录名
+    "name": "yolo26s-p2-mseaf_1024sz_reg_merge7",  # 本次实验子目录名
     "exist_ok": False,  # 目录已存在时是否覆盖；False 会自动加后缀
     "verbose": True,  # 是否打印详细日志
 
@@ -36,8 +36,12 @@ TRAIN_CONFIG = {
     # "cos_lr": False,          # 是否使用余弦退火学习率
     # "multi_scale": 0.0,       # 多尺度训练，>0 时启用
     "resume": False,          # 是否从某个权重/断点继续训练
-    "lr0": 0.01,              # 初始学习率（默认 0.01）
+    "patience": 25,           # 早停轮数，验证集长期不提升则停止
+    "cos_lr": True,           # 余弦退火学习率
+    "lr0": 0.01,             # 初始学习率
     "lrf": 0.01,              # 最终学习率比例（默认 0.01）
+    "weight_decay": 0.001,    # 增大权重衰减，抑制过拟合
+    "dropout": 0.1,           # 轻量 dropout 正则
     # "warmup_epochs": 3.0,     # warmup 轮数
     # "weight_decay": 0.0005,   # 权重衰减
     # "momentum": 0.937,        # 动量
@@ -48,8 +52,8 @@ TRAIN_CONFIG = {
     "translate": 0.1,         # 平移范围
     "scale": 0.5,             # 缩放范围
     "fliplr": 0.5,            # 左右翻转概率
-    "mosaic": 1,            # mosaic 增强强度；建议先用 0.5 平衡速度/效果
-    # "close_mosaic": 10,     # 在最后 n 个 epoch 关闭 Mosaic
+    "mosaic": 1.0,            # mosaic 增强强度
+    "close_mosaic": 20,       # 在最后 n 个 epoch 关闭 Mosaic
     # ===== 额外推荐的数据增强（从轻量开始）=====
     # "mixup": 0.1,            # MixUp 概率
     # "cutmix": 0.1,           # CutMix 概率

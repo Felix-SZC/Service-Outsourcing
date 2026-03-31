@@ -1,0 +1,105 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useUserStore } from '@/stores/user'
+
+const routes = [
+  {
+    path: '/login',
+    name: 'Login',
+    component: () => import('@/views/Login.vue'),
+    meta: { public: true, title: '登录' },
+  },
+  {
+    path: '/register',
+    name: 'Register',
+    component: () => import('@/views/Register.vue'),
+    meta: { public: true, title: '注册' },
+  },
+  {
+    path: '/',
+    name: 'Home',
+    component: () => import('@/views/Dashboard.vue'),
+    meta: { requiresAuth: true, title: '首页' },
+  },
+  {
+    path: '/about-us',
+    name: 'AboutUs',
+    component: () => import('@/views/AboutUs.vue'),
+    meta: { requiresAuth: true, title: '关于我们' },
+  },
+  {
+    path: '/about-model',
+    name: 'AboutModel',
+    component: () => import('@/views/AboutModel.vue'),
+    meta: { requiresAuth: true, title: '关于模型' },
+  },
+  {
+    path: '/usage',
+    name: 'Usage',
+    component: () => import('@/views/UsageGuide.vue'),
+    meta: { requiresAuth: true, title: '使用方法' },
+  },
+  {
+    path: '/history',
+    name: 'History',
+    component: () => import('@/views/HistoryPage.vue'),
+    meta: { requiresAuth: true, title: '历史记录' },
+  },
+  {
+    path: '/admin/login-stats',
+    name: 'AdminLoginStats',
+    component: () => import('@/views/AdminLoginStats.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: '用户登录统计' },
+  },
+  {
+    path: '/offline',
+    name: 'OfflineAnalysis',
+    component: () => import('@/views/OfflineAnalysis.vue'),
+    meta: { requiresAuth: true, title: '离线智能分析' },
+  },
+  {
+    path: '/batch',
+    name: 'BatchAnalysis',
+    component: () => import('@/views/BatchAnalysis.vue'),
+    meta: { requiresAuth: true, title: '批量上传识别' },
+  },
+  {
+    path: '/realtime',
+    name: 'RealtimeMonitor',
+    component: () => import('@/views/RealtimeMonitor.vue'),
+    meta: { requiresAuth: true, title: '实时监控预警' },
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+})
+
+router.beforeEach((to, from, next) => {
+  const user = useUserStore()
+  document.title = to.meta.title
+    ? `${to.meta.title} · 凌云智感`
+    : '凌云智感 - 实时航拍智能分析系统'
+
+  if (to.meta.public && user.isLoggedIn && (to.name === 'Login' || to.name === 'Register')) {
+    next({ path: '/' })
+    return
+  }
+
+  if (to.meta.public) {
+    next()
+    return
+  }
+  if (to.meta.requiresAuth && !user.isLoggedIn) {
+    next({ name: 'Login', query: { redirect: to.fullPath } })
+    return
+  }
+  if (to.meta.requiresAdmin && !user.isAdmin) {
+    next({ path: '/' })
+    return
+  }
+  next()
+})
+
+export default router

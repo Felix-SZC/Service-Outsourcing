@@ -1,0 +1,136 @@
+<template>
+  <div class="board">
+    <div ref="cpuRef" class="gauge" />
+    <div class="nums">
+      <div class="cell">
+        <div class="k">FPS</div>
+        <div class="v">{{ status.fps }}</div>
+      </div>
+      <div class="cell">
+        <div class="k">设备温度</div>
+        <div class="v">{{ status.temp }}°C</div>
+      </div>
+      <div class="cell wide">
+        <div class="k">内存占用</div>
+        <el-progress :percentage="status.mem" :stroke-width="14" striped :color="grad" />
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, watch, onMounted, onUnmounted } from 'vue'
+import * as echarts from 'echarts'
+
+const props = defineProps({
+  status: {
+    type: Object,
+    default: () => ({ cpu: 40, mem: 55, temp: 48, fps: 24 }),
+  },
+})
+
+const cpuRef = ref(null)
+let chart
+
+const grad = '#0284c7'
+
+function render() {
+  chart?.setOption({
+    backgroundColor: 'transparent',
+    series: [
+      {
+        type: 'gauge',
+        startAngle: 200,
+        endAngle: -20,
+        min: 0,
+        max: 100,
+        splitNumber: 5,
+        radius: '92%',
+        axisLine: {
+          lineStyle: {
+            width: 12,
+            color: [
+              [0.3, '#22c55e'],
+              [0.7, '#eab308'],
+              [1, '#ef4444'],
+            ],
+          },
+        },
+        pointer: { itemStyle: { color: '#0284c7' } },
+        axisTick: { distance: -12 },
+        splitLine: { distance: -16, length: 14 },
+        axisLabel: { color: '#64748b', distance: 18 },
+        detail: {
+          valueAnimation: true,
+          formatter: '{value}%',
+          color: '#082f49',
+          fontSize: 18,
+        },
+        data: [{ value: props.status.cpu, name: 'CPU' }],
+      },
+    ],
+  })
+}
+
+watch(
+  () => props.status.cpu,
+  () => render()
+)
+
+function onResize() {
+  chart?.resize()
+}
+
+onMounted(() => {
+  chart = echarts.init(cpuRef.value)
+  render()
+  window.addEventListener('resize', onResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', onResize)
+  chart?.dispose()
+})
+</script>
+
+<style scoped>
+.board {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 12px;
+  align-items: stretch;
+}
+.gauge {
+  height: 180px;
+}
+.nums {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.cell {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(224, 242, 254, 0.65);
+  border: 1px solid rgba(14, 165, 233, 0.35);
+}
+.cell.wide {
+  grid-column: 1 / -1;
+}
+.k {
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.v {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: #0369a1;
+}
+@media (max-width: 900px) {
+  .board {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
