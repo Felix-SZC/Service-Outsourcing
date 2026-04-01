@@ -1,8 +1,15 @@
 <template>
   <div class="stream-box">
     <div class="tag">{{ label }}</div>
+    <img
+      v-if="showImage"
+      class="vid"
+      :src="videoSrc"
+      @click="openPreview"
+      @error="useFallback = true"
+    />
     <video
-      v-if="videoSrc && !useFallback"
+      v-else-if="videoSrc && !useFallback"
       ref="videoRef"
       class="vid"
       :src="videoSrc"
@@ -10,15 +17,47 @@
       muted
       loop
       playsinline
+      @click="openPreview"
       @error="useFallback = true"
     />
     <canvas v-show="useFallback || !videoSrc" ref="cvRef" class="cv" />
+    <button
+      v-if="videoSrc && !useFallback"
+      class="zoom-btn"
+      type="button"
+      @click="openPreview"
+    >
+      放大
+    </button>
     <div v-if="rtspUrl" class="rtsp">RTSP: {{ rtspUrl }}</div>
+    <el-dialog
+      v-model="previewVisible"
+      width="80%"
+      top="6vh"
+      :title="`${label}`"
+      append-to-body
+    >
+      <img
+        v-if="showImage"
+        class="preview-media"
+        :src="videoSrc"
+      />
+      <video
+        v-else
+        class="preview-media"
+        :src="videoSrc"
+        controls
+        autoplay
+        muted
+        loop
+        playsinline
+      />
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 
 const props = defineProps({
   label: { type: String, default: '' },
@@ -32,8 +71,15 @@ const props = defineProps({
 const videoRef = ref(null)
 const cvRef = ref(null)
 const useFallback = ref(false)
+const previewVisible = ref(false)
+const showImage = computed(() => /\.(jpg|jpeg|png|webp)(\?|$)/i.test(props.videoSrc || ''))
 let raf = 0
 let t = 0
+
+function openPreview() {
+  if (!props.videoSrc || useFallback.value) return
+  previewVisible.value = true
+}
 
 function drawFallback() {
   const cv = cvRef.value
@@ -148,6 +194,20 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  cursor: zoom-in;
+}
+.zoom-btn {
+  position: absolute;
+  z-index: 4;
+  right: 8px;
+  top: 8px;
+  border: 1px solid rgba(14, 165, 233, 0.4);
+  background: rgba(255, 255, 255, 0.92);
+  color: #0369a1;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
 }
 .rtsp {
   position: absolute;
@@ -160,5 +220,12 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.preview-media {
+  display: block;
+  width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+  background: #000;
 }
 </style>

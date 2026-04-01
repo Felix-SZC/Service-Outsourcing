@@ -56,12 +56,7 @@ const routes = [
     component: () => import('@/views/OfflineAnalysis.vue'),
     meta: { requiresAuth: true, title: '离线智能分析' },
   },
-  {
-    path: '/batch',
-    name: 'BatchAnalysis',
-    component: () => import('@/views/BatchAnalysis.vue'),
-    meta: { requiresAuth: true, title: '批量上传识别' },
-  },
+  { path: '/batch', redirect: '/offline' },
   {
     path: '/realtime',
     name: 'RealtimeMonitor',

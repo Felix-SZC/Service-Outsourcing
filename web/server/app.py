@@ -4,12 +4,36 @@
 提供文件上传与模拟 YOLOv26 检测结果（可替换为真实模型推理）。
 """
 import os
+import sys
+import json
 import random
 import uuid
-from datetime import datetime
+import time
+import zipfile
+import threading
+import shutil
+import atexit
+import signal
+from pathlib import Path
+from datetime import datetime, UTC
 
-from flask import Flask, jsonify, request
+import cv2
+from flask import Flask, jsonify, request, Response
 from flask_cors import CORS
+from flask import send_from_directory, abort
+
+# 与 code/predict_infer.py 一致：优先使用本地 ultralytics 源码（含自定义层，如 MSEAF）
+_SERVER_ROOT = Path(__file__).resolve().parent
+_CODE_ROOT = _SERVER_ROOT.parent.parent / "code"
+_LOCAL_ULTRA = str(_CODE_ROOT / "ultralytics")
+if os.environ.get("PYTHONPATH"):
+    if _LOCAL_ULTRA not in os.environ["PYTHONPATH"]:
+        os.environ["PYTHONPATH"] = f"{_LOCAL_ULTRA}{os.pathsep}{os.environ['PYTHONPATH']}"
+else:
+    os.environ["PYTHONPATH"] = _LOCAL_ULTRA
+sys.path.insert(0, _LOCAL_ULTRA)
+
+from ultralytics import YOLO
 
 app = Flask(__name__)
 CORS(app)
@@ -17,8 +41,41 @@ CORS(app)
 BASE = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+WEIGHTS_PATH = os.getenv("MODEL_PATH", os.path.join(BASE, "weights", "best.pt"))
+ARTIFACT_DIR = os.path.join(BASE, "artifacts")
+os.makedirs(ARTIFACT_DIR, exist_ok=True)
+DETECT_EVERY = max(1, int(os.getenv("DETECT_EVERY", "5")))
+REALTIME_FRAME_SAVE_EVERY = max(1, int(os.getenv("REALTIME_FRAME_SAVE_EVERY", "3")))
+VIDEO_MAX_FRAMES = max(1, int(os.getenv("VIDEO_MAX_FRAMES", "1200")))
+SAVE_FRAME_EXPORT = os.getenv("SAVE_FRAME_EXPORT", "1") == "1"
+PUBLIC_DIR = str((_SERVER_ROOT.parent / "public").resolve())
+REALTIME_JPEG_QUALITY = max(60, min(100, int(os.getenv("REALTIME_JPEG_QUALITY", "90"))))
 
 CATEGORIES = ["行人", "车辆", "建筑物", "动物", "其他"]
+MODEL = None
+MODEL_ERROR = ""
+REALTIME_STATE = {
+    "running": False,
+    "stopped": True,
+    "source": "",
+    "fps": 0,
+    "cpu": 32,
+    "mem": 48,
+    "temp": 45,
+    "threshold": 0.7,
+    "detect_every": DETECT_EVERY,
+    "last_error": "",
+    "last_update": "",
+    "logs": [],
+    "result_url": "/api/realtime/frame.jpg",
+}
+REALTIME_LOCK = threading.Lock()
+REALTIME_STOP_EVENT = threading.Event()
+REALTIME_THREAD = None
+REALTIME_RESULT_PATH = os.path.join(ARTIFACT_DIR, "realtime_result.mp4")
+REALTIME_FRAME_PATH = os.path.join(ARTIFACT_DIR, "realtime_frame.jpg")
+REALTIME_FRAME_BYTES = b""
+REALTIME_RAW_FRAME_BYTES = b""
 
 
 def _random_box():
@@ -59,19 +116,607 @@ def count_by_category(dets):
     m = {c: 0 for c in CATEGORIES}
     for d in dets:
         lab = d.get("label")
-        if lab in m:
-            m[lab] += 1
+        if lab not in m:
+            m[lab] = 0
+        m[lab] += 1
     return m
+
+
+def _load_model_once():
+    global MODEL, MODEL_ERROR
+    if MODEL is not None:
+        return MODEL
+    if not os.path.exists(WEIGHTS_PATH):
+        MODEL_ERROR = f"模型文件不存在: {WEIGHTS_PATH}"
+        return None
+    try:
+        MODEL = YOLO(WEIGHTS_PATH)
+        MODEL_ERROR = ""
+        return MODEL
+    except Exception as e:
+        MODEL_ERROR = str(e)
+        return None
+
+
+def _run_real_infer(file_path):
+    model = _load_model_once()
+    if model is None:
+        return None
+
+    results = model.predict(source=file_path, verbose=False, conf=0.25, iou=0.5)
+    if not results:
+        return []
+    r0 = results[0]
+    boxes = r0.boxes
+    names = r0.names or {}
+    dets = []
+    if boxes is None:
+        return dets
+
+    xywhn = boxes.xywhn.cpu().tolist()
+    cls_ids = boxes.cls.cpu().tolist()
+    confs = boxes.conf.cpu().tolist()
+    for i, cls_val in enumerate(cls_ids):
+        cls_id = int(cls_val)
+        x, y, w, h = xywhn[i]
+        dets.append(
+            {
+                "id": str(uuid.uuid4()),
+                "label": str(names.get(cls_id, cls_id)),
+                "confidence": round(float(confs[i]), 3),
+                "box": [round(float(x - w / 2), 4), round(float(y - h / 2), 4), round(float(w), 4), round(float(h), 4)],
+            }
+        )
+    return dets
+
+
+def _make_annotated_image_artifact(file_path, dets):
+    img = cv2.imread(file_path)
+    if img is None:
+        return {}
+    annotated = _draw_boxes(img.copy(), dets or [])
+    run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
+    run_dir = os.path.join(ARTIFACT_DIR, run_id)
+    os.makedirs(run_dir, exist_ok=True)
+    out_path = os.path.join(run_dir, "annotated.jpg")
+    ok = cv2.imwrite(out_path, annotated)
+    if not ok:
+        return {}
+    return {
+        "annotated_image": f"/api/artifacts/{run_id}/annotated.jpg",
+        "run_id": run_id,
+    }
+
+
+def _result_to_detections(r0):
+    boxes = r0.boxes
+    names = r0.names or {}
+    dets = []
+    if boxes is None:
+        return dets
+    xywhn = boxes.xywhn.cpu().tolist()
+    cls_ids = boxes.cls.cpu().tolist()
+    confs = boxes.conf.cpu().tolist()
+    for i, cls_val in enumerate(cls_ids):
+        cls_id = int(cls_val)
+        x, y, w, h = xywhn[i]
+        dets.append(
+            {
+                "id": str(uuid.uuid4()),
+                "label": str(names.get(cls_id, cls_id)),
+                "confidence": round(float(confs[i]), 3),
+                "box": [
+                    round(float(x - w / 2), 4),
+                    round(float(y - h / 2), 4),
+                    round(float(w), 4),
+                    round(float(h), 4),
+                ],
+            }
+        )
+    return dets
+
+
+def _draw_boxes(frame, dets):
+    h, w = frame.shape[:2]
+    for d in dets:
+        x, y, bw, bh = d["box"]
+        x1 = max(0, int(x * w))
+        y1 = max(0, int(y * h))
+        x2 = min(w - 1, int((x + bw) * w))
+        y2 = min(h - 1, int((y + bh) * h))
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 200, 255), 2)
+        text = f'{d["label"]} {d["confidence"]:.2f}'
+        cv2.putText(frame, text, (x1, max(18, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 255), 1)
+    return frame
+
+
+def _zip_frames_dir(frames_dir, zip_path):
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name in sorted(os.listdir(frames_dir)):
+            p = os.path.join(frames_dir, name)
+            if os.path.isfile(p):
+                zf.write(p, arcname=name)
+
+
+def _create_video_writer(path, fps, size):
+    # 优先浏览器更容易解码的编码；失败时再回退
+    for code in ("avc1", "H264", "mp4v"):
+        writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*code), float(fps), size)
+        if writer is not None and writer.isOpened():
+            return writer, code
+        if writer is not None:
+            writer.release()
+    return None, ""
+
+
+def _run_video_fast_infer(file_path):
+    model = _load_model_once()
+    if model is None:
+        return None, {}
+
+    cap = cv2.VideoCapture(file_path)
+    if not cap.isOpened():
+        MODEL_ERROR = "无法打开视频文件"
+        return None, {}
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+
+    run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
+    run_dir = os.path.join(ARTIFACT_DIR, run_id)
+    os.makedirs(run_dir, exist_ok=True)
+    out_video = os.path.join(run_dir, "annotated.mp4")
+    frames_dir = os.path.join(run_dir, "frames")
+    if SAVE_FRAME_EXPORT:
+        os.makedirs(frames_dir, exist_ok=True)
+
+    writer = None
+    writer_codec = ""
+    last_dets = []
+    agg = {}
+    frame_idx = 0
+    frame_records = []
+
+    while frame_idx < VIDEO_MAX_FRAMES:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if writer is None:
+            h, w = frame.shape[:2]
+            writer, writer_codec = _create_video_writer(out_video, fps, (w, h))
+            if writer is None:
+                # 无可用编码时，返回空并触发上层 mock/兜底
+                return None, {}
+        if frame_idx % DETECT_EVERY == 0 or not last_dets:
+            rs = model.predict(source=frame, verbose=False, conf=0.25, iou=0.5)
+            last_dets = _result_to_detections(rs[0]) if rs else []
+        frame_records.append(
+            {
+                "frame_idx": frame_idx,
+                "ts_ms": int((frame_idx / max(1.0, float(fps))) * 1000),
+                "detections": [
+                    {
+                        "label": d.get("label", ""),
+                        "confidence": float(d.get("confidence", 0.0)),
+                        "box": d.get("box", [0, 0, 0, 0]),
+                    }
+                    for d in last_dets
+                ],
+            }
+        )
+        # 非检测帧复用最近结果，达到“补帧”效果
+        for d in last_dets:
+            agg[d["label"]] = agg.get(d["label"], 0) + 1
+        annotated = _draw_boxes(frame.copy(), last_dets)
+        writer.write(annotated)
+        if SAVE_FRAME_EXPORT:
+            cv2.imwrite(os.path.join(frames_dir, f"frame_{frame_idx:06d}.jpg"), annotated)
+        frame_idx += 1
+
+    cap.release()
+    if writer is not None:
+        writer.release()
+
+    frames_zip = ""
+    if SAVE_FRAME_EXPORT:
+        frames_zip = os.path.join(run_dir, "frames.zip")
+        _zip_frames_dir(frames_dir, frames_zip)
+    frame_json_path = os.path.join(run_dir, "frame_detections.json")
+    with open(frame_json_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "meta": {
+                    "source_file": os.path.basename(file_path),
+                    "run_id": run_id,
+                    "fps": float(fps),
+                    "frame_count": int(frame_idx),
+                    "detect_every": int(DETECT_EVERY),
+                },
+                "frames": frame_records,
+            },
+            f,
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    dets = []
+    for k, v in sorted(agg.items(), key=lambda x: x[1], reverse=True)[:20]:
+        dets.append(
+            {
+                "id": str(uuid.uuid4()),
+                "label": k,
+                "confidence": 0.99,
+                "box": [0.1, 0.1, 0.2, 0.2],
+            }
+        )
+
+    artifacts = {
+        "annotated_video": f"/api/artifacts/{run_id}/annotated.mp4",
+        "frames_zip": f"/api/artifacts/{run_id}/frames.zip" if frames_zip else "",
+        "frame_json": f"/api/artifacts/{run_id}/frame_detections.json",
+        "run_id": run_id,
+        "video_codec": writer_codec,
+    }
+    return dets, artifacts
+
+
+def _push_realtime_log(level, message):
+    row = {
+        "id": f"{time.time_ns()}",
+        "time": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "level": level,
+        "message": message,
+    }
+    with REALTIME_LOCK:
+        REALTIME_STATE["logs"].insert(0, row)
+        REALTIME_STATE["logs"] = REALTIME_STATE["logs"][:120]
+
+
+def _resolve_realtime_source(src):
+    s = str(src or "").strip()
+    if not s:
+        return ""
+    if s.startswith(("rtsp://", "http://", "https://")):
+        return s
+    if os.path.isabs(s) and os.path.exists(s):
+        return s
+    cands = [
+        os.path.join(PUBLIC_DIR, s),
+        os.path.join(UPLOAD_DIR, s),
+        os.path.join(BASE, s),
+    ]
+    for p in cands:
+        if os.path.exists(p):
+            return p
+    return s
+
+
+def _clear_runtime_dirs():
+    for root in (UPLOAD_DIR, ARTIFACT_DIR):
+        if not os.path.isdir(root):
+            continue
+        for name in os.listdir(root):
+            p = os.path.join(root, name)
+            try:
+                if os.path.isdir(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                elif os.path.isfile(p):
+                    os.remove(p)
+            except Exception:
+                # 清理失败不影响主流程
+                pass
+
+
+def _cleanup_on_exit(*_args):
+    _clear_runtime_dirs()
+
+
+atexit.register(_cleanup_on_exit)
+
+def _cleanup_and_exit(signum, _frame):
+    _clear_runtime_dirs()
+    raise KeyboardInterrupt(f"收到信号 {signum}，正在退出")
+
+
+for _sig in (signal.SIGINT, signal.SIGTERM):
+    signal.signal(_sig, _cleanup_and_exit)
+
+
+def _realtime_worker(source):
+    global REALTIME_FRAME_BYTES, REALTIME_RAW_FRAME_BYTES
+    model = _load_model_once()
+    if model is None:
+        with REALTIME_LOCK:
+            REALTIME_STATE["running"] = False
+            REALTIME_STATE["stopped"] = True
+            REALTIME_STATE["last_error"] = MODEL_ERROR
+        _push_realtime_log("alert", f"实时任务启动失败: {MODEL_ERROR}")
+        return
+
+    cap = cv2.VideoCapture(source)
+    if not cap.isOpened():
+        with REALTIME_LOCK:
+            REALTIME_STATE["running"] = False
+            REALTIME_STATE["stopped"] = True
+            REALTIME_STATE["last_error"] = "无法打开视频源"
+        _push_realtime_log("alert", f"无法打开视频源: {source}")
+        return
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    writer = None
+    frame_idx = 0
+    last_dets = []
+    started = time.perf_counter()
+    _push_realtime_log("info", f"实时任务已启动: {source}")
+    while not REALTIME_STOP_EVENT.is_set():
+        ok, frame = cap.read()
+        if not ok:
+            # 本地视频读到末尾则循环
+            if isinstance(source, str) and os.path.isfile(source):
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                continue
+            break
+        if writer is None:
+            h, w = frame.shape[:2]
+            writer, _ = _create_video_writer(REALTIME_RESULT_PATH, fps, (w, h))
+            if writer is None:
+                with REALTIME_LOCK:
+                    REALTIME_STATE["last_error"] = "无法创建实时输出视频编码器"
+                _push_realtime_log("alert", "实时输出编码器不可用")
+                break
+        with REALTIME_LOCK:
+            cur_threshold = float(REALTIME_STATE.get("threshold", 0.75))
+            cur_detect_every = max(1, int(REALTIME_STATE.get("detect_every", DETECT_EVERY)))
+        if frame_idx % cur_detect_every == 0 or not last_dets:
+            rs = model.predict(source=frame, verbose=False, conf=cur_threshold, iou=0.5)
+            last_dets = _result_to_detections(rs[0]) if rs else []
+            if last_dets:
+                _push_realtime_log("info", f"检测目标 {len(last_dets)} 个")
+        ok_raw, enc_raw = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), REALTIME_JPEG_QUALITY])
+        if ok_raw:
+            with REALTIME_LOCK:
+                REALTIME_RAW_FRAME_BYTES = enc_raw.tobytes()
+        annotated = _draw_boxes(frame.copy(), last_dets)
+        if writer is not None:
+            writer.write(annotated)
+        ok_enc, enc = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), REALTIME_JPEG_QUALITY])
+        if ok_enc:
+            with REALTIME_LOCK:
+                REALTIME_FRAME_BYTES = enc.tobytes()
+        # 避免每帧落盘造成明显 IO 压力，按固定间隔刷新展示帧
+        if frame_idx % REALTIME_FRAME_SAVE_EVERY == 0:
+            cv2.imwrite(REALTIME_FRAME_PATH, annotated)
+        frame_idx += 1
+
+        now = time.perf_counter()
+        elapsed = max(0.001, now - started)
+        with REALTIME_LOCK:
+            REALTIME_STATE["fps"] = int(frame_idx / elapsed)
+            REALTIME_STATE["cpu"] = min(92, 28 + (frame_idx % 35))
+            REALTIME_STATE["mem"] = min(95, 42 + (frame_idx % 30))
+            REALTIME_STATE["temp"] = min(86, 44 + (frame_idx % 18))
+            REALTIME_STATE["last_update"] = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+    cap.release()
+    if writer is not None:
+        writer.release()
+    with REALTIME_LOCK:
+        REALTIME_STATE["running"] = False
+        REALTIME_STATE["stopped"] = True
+    _push_realtime_log("warn", "实时任务已停止")
+
+
+def _mjpeg_stream(frame_getter, fps=20):
+    interval = max(0.01, 1.0 / float(fps))
+    boundary = b"--frame\r\n"
+    while True:
+        payload = frame_getter()
+        if payload:
+            headers = (
+                b"Content-Type: image/jpeg\r\n"
+                + f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
+            )
+            yield boundary + headers + payload + b"\r\n"
+        time.sleep(interval)
+
+
+@app.route("/api/artifacts/<path:subpath>", methods=["GET"])
+def artifacts(subpath):
+    # 限制只在 artifacts 目录内读取
+    safe = os.path.normpath(subpath).replace("\\", "/")
+    if safe.startswith("../"):
+        abort(404)
+    full = os.path.join(ARTIFACT_DIR, safe)
+    if not os.path.isfile(full):
+        abort(404)
+    directory = os.path.dirname(full)
+    filename = os.path.basename(full)
+    return send_from_directory(directory, filename, as_attachment=False, conditional=True)
+
+@app.route("/api/uploads/<path:name>", methods=["GET"])
+def uploaded_media(name):
+    safe = os.path.normpath(name).replace("\\", "/")
+    if safe.startswith("../"):
+        abort(404)
+    full = os.path.join(UPLOAD_DIR, safe)
+    if not os.path.isfile(full):
+        abort(404)
+    return send_from_directory(UPLOAD_DIR, os.path.basename(full), as_attachment=False, conditional=True)
 
 
 @app.route("/api/health", methods=["GET"])
 def health():
-    return jsonify({"ok": True, "time": datetime.utcnow().isoformat() + "Z"})
+    model = _load_model_once()
+    return jsonify(
+        {
+            "ok": True,
+            "time": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "model_ready": model is not None,
+            "weights_path": WEIGHTS_PATH,
+            "model_error": MODEL_ERROR,
+        }
+    )
+
+
+@app.route("/api/realtime/start", methods=["POST"])
+def realtime_start():
+    global REALTIME_THREAD
+    payload = request.get_json(silent=True) or {}
+    file_obj = request.files.get("file")
+    source_raw = payload.get("source", "demo.mp4")
+    threshold = float(payload.get("threshold", request.form.get("threshold", 0.7)))
+    detect_every = max(1, int(payload.get("detect_every", request.form.get("detect_every", DETECT_EVERY))))
+    uploaded_name = ""
+    if file_obj and file_obj.filename:
+        ext = os.path.splitext(file_obj.filename)[1].lower()
+        uploaded_name = f"realtime_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}{ext}"
+        upload_path = os.path.join(UPLOAD_DIR, uploaded_name)
+        file_obj.save(upload_path)
+        source = upload_path
+    else:
+        source = _resolve_realtime_source(source_raw)
+
+    with REALTIME_LOCK:
+        if REALTIME_STATE["running"]:
+            return jsonify({"ok": True, "message": "实时任务已在运行", "state": REALTIME_STATE})
+        REALTIME_STATE["running"] = True
+        REALTIME_STATE["stopped"] = False
+        REALTIME_STATE["source"] = source
+        REALTIME_STATE["threshold"] = threshold
+        REALTIME_STATE["detect_every"] = detect_every
+        REALTIME_STATE["last_error"] = ""
+        REALTIME_STATE["logs"] = []
+        REALTIME_STATE["result_url"] = f"/api/realtime/frame.jpg?t={int(time.time())}"
+        REALTIME_STATE["raw_url"] = f"/api/uploads/{uploaded_name}" if uploaded_name else (f"/{source_raw.lstrip('/')}" if str(source_raw).endswith(".mp4") else "")
+
+    REALTIME_STOP_EVENT.clear()
+    REALTIME_THREAD = threading.Thread(
+        target=_realtime_worker,
+        args=(source,),
+        daemon=True,
+    )
+    REALTIME_THREAD.start()
+    return jsonify({"ok": True, "state": REALTIME_STATE, "uploaded_name": uploaded_name})
+
+
+@app.route("/api/realtime/stop", methods=["POST"])
+def realtime_stop():
+    REALTIME_STOP_EVENT.set()
+    cleanup = str(request.args.get("cleanup", "0")).lower() in {"1", "true", "yes"}
+    with REALTIME_LOCK:
+        REALTIME_STATE["running"] = False
+        REALTIME_STATE["stopped"] = True
+        REALTIME_STATE["logs"] = []
+    if cleanup:
+        _clear_runtime_dirs()
+    return jsonify({"ok": True, "state": REALTIME_STATE})
+
+
+@app.route("/api/realtime/status", methods=["GET"])
+def realtime_status():
+    with REALTIME_LOCK:
+        state = dict(REALTIME_STATE)
+        state["logs"] = list(REALTIME_STATE.get("logs", []))
+    return jsonify({"ok": True, "state": state})
+
+
+@app.route("/api/realtime/config", methods=["POST"])
+def realtime_config():
+    payload = request.get_json(silent=True) or {}
+    threshold = payload.get("threshold", None)
+    detect_every = payload.get("detect_every", None)
+
+    with REALTIME_LOCK:
+        if threshold is not None:
+            REALTIME_STATE["threshold"] = float(threshold)
+        if detect_every is not None:
+            REALTIME_STATE["detect_every"] = max(1, int(detect_every))
+        state = dict(REALTIME_STATE)
+        state["logs"] = list(REALTIME_STATE.get("logs", []))
+    return jsonify({"ok": True, "state": state})
+
+
+@app.route("/api/realtime/result.mp4", methods=["GET"])
+def realtime_result_video():
+    if not os.path.isfile(REALTIME_RESULT_PATH):
+        return jsonify({"error": "实时结果尚未生成"}), 404
+    return send_from_directory(
+        os.path.dirname(REALTIME_RESULT_PATH),
+        os.path.basename(REALTIME_RESULT_PATH),
+        as_attachment=False,
+        conditional=True,
+    )
+
+@app.route("/api/realtime/frame.jpg", methods=["GET"])
+def realtime_result_frame():
+    with REALTIME_LOCK:
+        payload = REALTIME_FRAME_BYTES
+    if payload:
+        return Response(
+            payload,
+            mimetype="image/jpeg",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
+    if not os.path.isfile(REALTIME_FRAME_PATH):
+        return jsonify({"error": "实时帧尚未生成"}), 404
+    return send_from_directory(
+        os.path.dirname(REALTIME_FRAME_PATH),
+        os.path.basename(REALTIME_FRAME_PATH),
+        as_attachment=False,
+        conditional=True,
+    )
+
+
+@app.route("/api/realtime/raw_frame.jpg", methods=["GET"])
+def realtime_raw_frame():
+    with REALTIME_LOCK:
+        payload = REALTIME_RAW_FRAME_BYTES
+    if payload:
+        return Response(
+            payload,
+            mimetype="image/jpeg",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
+    return jsonify({"error": "实时原始帧尚未生成"}), 404
+
+
+@app.route("/api/realtime/frame_stream.jpg", methods=["GET"])
+def realtime_result_stream():
+    def getter():
+        with REALTIME_LOCK:
+            return REALTIME_FRAME_BYTES
+
+    return Response(
+        _mjpeg_stream(getter, fps=20),
+        mimetype="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
+
+@app.route("/api/realtime/raw_stream.jpg", methods=["GET"])
+def realtime_raw_stream():
+    def getter():
+        with REALTIME_LOCK:
+            return REALTIME_RAW_FRAME_BYTES
+
+    return Response(
+        _mjpeg_stream(getter, fps=20),
+        mimetype="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
 
 
 @app.route("/api/detect", methods=["POST"])
 def detect():
     """接收 multipart 文件，保存到 uploads 并返回模拟检测结果。"""
+    started = time.perf_counter()
     if "file" not in request.files:
         return jsonify({"error": "缺少 file 字段"}), 400
     f = request.files["file"]
@@ -83,8 +728,23 @@ def detect():
     save_path = os.path.join(UPLOAD_DIR, safe_name)
     f.save(save_path)
 
-    dets = mock_detections(random.randint(8, 16))
+    dets = None
+    artifacts = {}
+    if ext in {".mp4", ".mov", ".avi", ".mkv"}:
+        dets, artifacts = _run_video_fast_infer(save_path)
+    else:
+        dets = _run_real_infer(save_path)
+        if dets is not None:
+            artifacts = _make_annotated_image_artifact(save_path, dets)
+    used_mock = False
+    if dets is None:
+        dets = mock_detections(random.randint(8, 16))
+        used_mock = True
+    if ext not in {".mp4", ".mov", ".avi", ".mkv"} and not artifacts.get("annotated_image"):
+        artifacts = _make_annotated_image_artifact(save_path, dets)
     cat = count_by_category(dets)
+    inference_ms = int((time.perf_counter() - started) * 1000)
+    timestamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
     return jsonify(
         {
@@ -92,9 +752,16 @@ def detect():
             "saved_path": save_path,
             "detections": dets,
             "categoryCount": cat,
+            "timestamp": timestamp,
+            "inference_ms": inference_ms,
+            "used_mock": used_mock,
+            "model_error": MODEL_ERROR if used_mock else "",
+            "artifacts": artifacts,
+            "detect_every": DETECT_EVERY,
         }
     )
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    # 关闭 debug/reloader，避免在 Windows + PyTorch 场景下重复导入导致卡顿或中断
+    app.run(host="127.0.0.1", port=5000, debug=False, use_reloader=False)

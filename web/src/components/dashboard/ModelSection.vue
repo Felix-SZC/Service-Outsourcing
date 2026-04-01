@@ -7,23 +7,7 @@
       </div>
     </template>
     <div class="arch-wrap">
-      <svg viewBox="0 0 360 140" class="arch-svg" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <linearGradient id="g1" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" style="stop-color: #38bdf8; stop-opacity: 1" />
-            <stop offset="100%" style="stop-color: #0284c7; stop-opacity: 1" />
-          </linearGradient>
-        </defs>
-        <rect x="10" y="40" width="70" height="60" rx="6" fill="rgba(186,230,253,0.9)" stroke="#0284c7" stroke-width="1.5" />
-        <text x="45" y="75" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="600">Backbone</text>
-        <path d="M85 70 H110" stroke="#0284c7" stroke-width="2" />
-        <rect x="115" y="30" width="80" height="80" rx="6" fill="rgba(224,242,254,0.95)" stroke="#0ea5e9" stroke-width="1.5" />
-        <text x="155" y="75" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="600">Neck · FPN</text>
-        <path d="M200 70 H225" stroke="#0284c7" stroke-width="2" />
-        <rect x="230" y="35" width="110" height="70" rx="6" fill="rgba(255,255,255,0.95)" stroke="url(#g1)" stroke-width="2" />
-        <text x="285" y="68" text-anchor="middle" fill="#082f49" font-size="11" font-weight="600">Head · 多尺度检测</text>
-        <text x="285" y="88" text-anchor="middle" fill="#475569" font-size="9">小目标特征增强</text>
-      </svg>
+      <img src="/model.png" class="arch-img" alt="YOLOv26 模型结构图" />
     </div>
     <ul class="points">
       <li>多尺度特征融合，提升极小目标召回</li>
@@ -82,10 +66,11 @@
   margin-bottom: 10px;
   border: 1px solid rgba(14, 165, 233, 0.3);
 }
-.arch-svg {
+.arch-img {
   width: 100%;
   height: auto;
   display: block;
+  border-radius: 8px;
 }
 .points {
   margin: 0 0 12px;

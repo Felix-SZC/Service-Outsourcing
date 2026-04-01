@@ -102,6 +102,9 @@ onUnmounted(() => {
 }
 .gauge {
   height: 180px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(224, 242, 254, 0.5), rgba(255, 255, 255, 0.7));
+  border: 1px solid rgba(14, 165, 233, 0.2);
 }
 .nums {
   display: grid;
@@ -109,10 +112,11 @@ onUnmounted(() => {
   gap: 10px;
 }
 .cell {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(224, 242, 254, 0.65);
-  border: 1px solid rgba(14, 165, 233, 0.35);
+  padding: 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(240, 249, 255, 0.95), rgba(224, 242, 254, 0.7));
+  border: 1px solid rgba(14, 165, 233, 0.26);
+  box-shadow: 0 8px 20px rgba(14, 116, 179, 0.08);
 }
 .cell.wide {
   grid-column: 1 / -1;
@@ -124,7 +128,7 @@ onUnmounted(() => {
   margin-bottom: 6px;
 }
 .v {
-  font-size: 1.4rem;
+  font-size: 1.5rem;
   font-weight: 700;
   color: #0369a1;
 }

@@ -50,12 +50,12 @@ const filtered = computed(() => {
   left: 16px;
   right: 16px;
   bottom: 16px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid rgba(14, 165, 233, 0.4);
+  padding: 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 252, 255, 0.9));
+  border: 1px solid rgba(14, 165, 233, 0.3);
   backdrop-filter: blur(10px);
-  box-shadow: 0 8px 28px rgba(14, 116, 179, 0.12);
+  box-shadow: 0 10px 26px rgba(14, 116, 179, 0.14);
 }
 .head {
   display: flex;
@@ -74,8 +74,8 @@ const filtered = computed(() => {
 .line {
   font-size: 12px;
   color: #334155;
-  padding: 4px 0;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+  padding: 6px 0;
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.35);
   &.alert {
     color: #dc2626;
   }

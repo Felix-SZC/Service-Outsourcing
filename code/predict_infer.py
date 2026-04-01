@@ -15,8 +15,10 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import zipfile
 from pathlib import Path
 
+import cv2
 # 与 train.py / test_sliding.py 一致：优先使用本地 ultralytics 源码
 _CODE_ROOT = Path(__file__).resolve().parent
 _LOCAL_ULTRA = str(_CODE_ROOT / "ultralytics")
@@ -90,7 +92,100 @@ def parse_args():
         default=bool(c.get("stream", False)),
         help="视频流式处理",
     )
+    p.add_argument("--detect-every", type=int, default=int(c.get("detect_every", 3)), help="视频抽帧检测间隔")
+    p.add_argument(
+        "--save-frame-images",
+        action=argparse.BooleanOptionalAction,
+        default=bool(c.get("save_frame_images", True)),
+        help="视频推理后是否保存逐帧带框图片",
+    )
     return p.parse_args()
+
+
+def _is_video_source(source: str) -> bool:
+    return Path(source).suffix.lower() in {".mp4", ".mov", ".avi", ".mkv"}
+
+
+def _result_to_detections(r0):
+    boxes = r0.boxes
+    names = r0.names or {}
+    dets = []
+    if boxes is None:
+        return dets
+    xywhn = boxes.xywhn.cpu().tolist()
+    cls_ids = boxes.cls.cpu().tolist()
+    confs = boxes.conf.cpu().tolist()
+    for i, cls_val in enumerate(cls_ids):
+        cls_id = int(cls_val)
+        x, y, w, h = xywhn[i]
+        dets.append(
+            {
+                "label": str(names.get(cls_id, cls_id)),
+                "confidence": round(float(confs[i]), 3),
+                "box": [float(x - w / 2), float(y - h / 2), float(w), float(h)],
+            }
+        )
+    return dets
+
+
+def _draw_boxes(frame, dets):
+    h, w = frame.shape[:2]
+    for d in dets:
+        x, y, bw, bh = d["box"]
+        x1 = max(0, int(x * w))
+        y1 = max(0, int(y * h))
+        x2 = min(w - 1, int((x + bw) * w))
+        y2 = min(h - 1, int((y + bh) * h))
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 200, 255), 2)
+        text = f'{d["label"]} {d["confidence"]:.2f}'
+        cv2.putText(frame, text, (x1, max(18, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 255), 1)
+    return frame
+
+
+def _zip_frames(frames_dir: Path, zip_path: Path):
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(frames_dir.glob("*.jpg")):
+            zf.write(str(p), arcname=p.name)
+
+
+def _run_video_fast(model, source: str, out_dir: Path, imgsz: int, conf: float, iou: float, device: str, detect_every: int, save_frame_images: bool):
+    cap = cv2.VideoCapture(source)
+    if not cap.isOpened():
+        print(f"错误: 无法打开视频: {source}")
+        return
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_video = out_dir / "annotated.mp4"
+    frames_dir = out_dir / "frames"
+    if save_frame_images:
+        frames_dir.mkdir(parents=True, exist_ok=True)
+
+    writer = cv2.VideoWriter(str(out_video), cv2.VideoWriter_fourcc(*"mp4v"), float(fps), (width, height))
+    frame_idx = 0
+    last_dets = []
+
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if frame_idx % detect_every == 0 or not last_dets:
+            rs = model.predict(source=frame, imgsz=imgsz, conf=conf, iou=iou, device=device, verbose=False)
+            last_dets = _result_to_detections(rs[0]) if rs else []
+        annotated = _draw_boxes(frame.copy(), last_dets)
+        writer.write(annotated)
+        if save_frame_images:
+            cv2.imwrite(str(frames_dir / f"frame_{frame_idx:06d}.jpg"), annotated)
+        frame_idx += 1
+
+    cap.release()
+    writer.release()
+    if save_frame_images:
+        _zip_frames(frames_dir, out_dir / "frames.zip")
+    print(f"\n完成（视频提速模式）。总帧数: {frame_idx}，抽帧间隔: {detect_every}")
+    print(f"保存目录: {out_dir}")
 
 
 def main():
@@ -116,6 +211,21 @@ def main():
 
     model = YOLO(str(weights))
 
+    out_dir = project / args.name
+    if isinstance(source, str) and _is_video_source(source):
+        _run_video_fast(
+            model=model,
+            source=source,
+            out_dir=out_dir,
+            imgsz=args.imgsz,
+            conf=args.conf,
+            iou=args.iou,
+            device=args.device,
+            detect_every=max(1, int(args.detect_every)),
+            save_frame_images=bool(args.save_frame_images),
+        )
+        return
+
     results = model.predict(
         source=source,
         imgsz=args.imgsz,
@@ -139,7 +249,6 @@ def main():
     else:
         print("\n完成（流式模式：结果已逐帧写入保存目录）。")
     if not args.no_save:
-        out_dir = project / args.name
         print(f"保存目录: {out_dir}")
 
 

@@ -7,26 +7,26 @@
 
 TRAIN_CONFIG = {
     # ===== 基本必需参数 =====
-    "data": "VisDrone.yaml",  # 数据集配置文件路径
+    "data": "VisDrone_merge7.yaml",  # 数据集配置文件路径
     "epochs": 100,  # 训练轮数
-    "batch": 16,  # batch size
-    "imgsz": 640,  # 输入图片尺寸
+    "batch": 8,  # batch size
+    "imgsz": 1080,  # 输入图片尺寸
 
     # ===== 速度 / 资源相关 =====
     "cache": True,  # 是否缓存数据到内存/硬盘，加速训练
-    "workers": 16,  # dataloader 线程数
+    "workers": 8,  # dataloader 线程数
     "device": '0',  # 使用的 GPU 编号，'0,1' 表示使用 0 号和 1 号两张卡
     "amp": True,  # 自动混合精度训练，一般显存更省、速度更快
 
     # ===== 日志 / 输出目录 =====
     "project": None,  # 指定保存工程根目录；None 用默认 runs/detect
-    "name": "yolo11n_640sz_FullNwD",  # 本次实验子目录名
+    "name": "yolo26s-p2-mseaf_1080sz_noNwD_merge7",  # 本次实验子目录名
     "exist_ok": False,  # 目录已存在时是否覆盖；False 会自动加后缀
     "verbose": True,  # 是否打印详细日志
 
     # ===== 训练策略 / 优化器 =====
     "pretrained": False,  # 是否加载预训练权重（如果 model 支持）
-    "optimizer": "auto",  # 优化器类型，"auto" 让框架自动选择
+    "optimizer": "MuSGD",  # 优化器类型，"auto" 让框架自动选择
 
     # ===== 随机数 / 复现性 =====
     "seed": 0,  # 随机种子，方便复现实验
@@ -58,5 +58,5 @@ TRAIN_CONFIG = {
     # "perspective": 0.0005,  # 透视变换强度（默认通常很小）
     
     # ===== 自定义损失函数参数 =====
-    "iou_ratio": 0.5,         # CIoU 和 NWD 损失的权重比例 (L_iou = iou_ratio * L_CIoU + (1 - iou_ratio) * NWDLoss)
+    "iou_ratio": 1,         # CIoU 和 NWD 损失的权重比例 (L_iou = iou_ratio * L_CIoU + (1 - iou_ratio) * NWDLoss)
 }

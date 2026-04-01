@@ -11,10 +11,7 @@
             <strong>演示模式</strong>：由项目代码预先配置为「真实模型处理」（需启动 Flask 后端）或「预输出演示模式」（纯前端模拟）。
           </li>
           <li>
-            <strong>离线智能分析</strong>：上传单张 JPG/PNG 或单个 MP4/MOV，查看原图与检测框对比及统计图表；结果可导出 JSON。
-          </li>
-          <li>
-            <strong>批量上传并识别</strong>：一次选择多份媒体文件，批量执行识别，汇总每张的检测数量并写入历史记录。
+            <strong>离线智能分析</strong>：支持上传单个或多个 JPG/PNG/MP4/MOV，逐个识别并写入历史记录；可切换查看单文件叠加结果并导出 JSON。
           </li>
           <li>
             <strong>实时监控预警</strong>：查看双流模拟画面、告警日志与 CPU/内存等仪表盘；可放入 <code>public/demo.mp4</code> 播放真实循环视频。
@@ -26,6 +23,14 @@
             <strong>管理员</strong>：使用「管理员登录」后，顶部会出现「登录统计」，可查看系统内用户登录情况（演示数据）。
           </li>
         </ol>
+
+        <el-divider />
+        <h3 class="sub-title">系统测试指标（示例）</h3>
+        <ul class="metrics">
+          <li><strong>精度</strong>：可展示 mAP50 / mAP50-95、Recall、Precision（替换为你的实测值）。</li>
+          <li><strong>速度</strong>：记录单文件推理耗时与批量平均耗时（毫秒级），后端接口返回 `inference_ms`。</li>
+          <li><strong>鲁棒性</strong>：建议展示遮挡/小目标/低光等场景样例，并附误检漏检说明。</li>
+        </ul>
       </el-card>
     </main>
   </div>
@@ -52,6 +57,11 @@ import AppHeader from '@/components/layout/AppHeader.vue'
   font-weight: 700;
   color: #0369a1;
 }
+.sub-title {
+  margin: 6px 0 10px;
+  color: #082f49;
+  font-size: 1.05rem;
+}
 .steps {
   margin: 0;
   padding-left: 20px;
@@ -67,6 +77,16 @@ import AppHeader from '@/components/layout/AppHeader.vue'
   code {
     color: #0369a1;
     font-size: 0.88em;
+  }
+}
+.metrics {
+  margin: 0;
+  padding-left: 20px;
+  color: #334155;
+  line-height: 1.75;
+  font-size: 0.94rem;
+  li {
+    margin-bottom: 8px;
   }
 }
 </style>

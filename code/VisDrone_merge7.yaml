@@ -1,32 +1,14 @@
-# VisDrone 7 类数据配置（方案 A：易混淆类合并）
-# -----------------------------------------------------------------------------
-# 使用方式：训练/验证时 data=VisDrone_merge7.yaml（相对 code 目录）
-#
-# 原始 VisDrone.yaml 与 VisDrone/labels 请勿修改。
-# 合并标签由脚本生成：
-#   python remap_visdrone_labels_merge7.py
-# 训练前请校验（避免出现 cls>=7 导致 CUDA index out of bounds）：
+# VisDrone 合并 7 类数据集配置
+# 使用方式：训练时 data=VisDrone_merge7.yaml（相对 code 目录）
+# 训练前建议执行：
 #   python verify_visdrone_merge7_labels.py
-# 切勿将本数据集的 labels 目录指向原版 VisDrone/labels（仍为 0–9 共 10 类）。
-#
-# images 为指向 VisDrone/images 的符号链接时：官方 Ultralytics 对 train/val 路径使用 Path.resolve()，
-# 会把路径解析到 VisDrone/images，从而错误读取 VisDrone/labels。本仓库已改 ultralytics/data/utils.py
-#（check_det_dataset 内用 abspath 替代对 split 的 resolve）。若你仍看到日志里 Scanning .../VisDrone/labels/
-# 而非 .../VisDrone_merge7/labels/，说明未同步该补丁。
-#
-# 目录约定（相对本文件所在 code 目录）：
-#   datasets/datasets/VisDrone_merge7/images/   -> 指向原图（一般为指向 VisDrone/images 的链接）
-#   datasets/datasets/VisDrone_merge7/labels/   -> 合并后的 YOLO txt
-# 可选归档（与原版并列，仅供查阅/备份）：
-#   datasets/datasets/VisDrone/labels_merge7/
-#
-# 【赛题核对】提交前请确认简章是否允许 7 类评估及提交指标口径（见 class_merge_map.yaml 文首）。
-# -----------------------------------------------------------------------------
+# 以确保标签类别 id 在 0~6 范围内。
 
 path: ./datasets/datasets/VisDrone_merge7
 train: images/train
 val: images/val
 test: images/test
+nc: 7
 
 names:
   0: person

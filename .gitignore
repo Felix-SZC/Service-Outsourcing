@@ -34,3 +34,10 @@ code/runs/
 .DS_Store
 Thumbs.db
 
+*.jpg
+*.mp4
+*.zip
+
+# Web 后端运行产物
+代码和赛事文件/web/server/uploads/
+代码和赛事文件/web/server/artifacts/

@@ -31,6 +31,31 @@ const cvRef = ref(null)
 
 let ro
 
+function getMediaLayout(containerW, containerH) {
+  let intrinsicW = 0
+  let intrinsicH = 0
+  if (props.kind === 'video' && videoRef.value) {
+    intrinsicW = videoRef.value.videoWidth || 0
+    intrinsicH = videoRef.value.videoHeight || 0
+  } else if (props.kind === 'image' && imgRef.value) {
+    intrinsicW = imgRef.value.naturalWidth || 0
+    intrinsicH = imgRef.value.naturalHeight || 0
+  }
+
+  // 无法获取媒体原始尺寸时，退化为铺满容器
+  if (!intrinsicW || !intrinsicH) {
+    return { drawX: 0, drawY: 0, drawW: containerW, drawH: containerH }
+  }
+
+  // 与 object-fit: contain 对齐，计算真实显示区域及留白偏移
+  const scale = Math.min(containerW / intrinsicW, containerH / intrinsicH)
+  const drawW = intrinsicW * scale
+  const drawH = intrinsicH * scale
+  const drawX = (containerW - drawW) / 2
+  const drawY = (containerH - drawH) / 2
+  return { drawX, drawY, drawW, drawH }
+}
+
 function draw() {
   const canvas = cvRef.value
   const wrap = wrapRef.value
@@ -45,13 +70,14 @@ function draw() {
   canvas.style.height = `${h}px`
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
+  const { drawX, drawY, drawW, drawH } = getMediaLayout(w, h)
 
   props.detections.forEach((d) => {
     const [nx, ny, nw, nh] = d.box
-    const x = nx * w
-    const y = ny * h
-    const bw = nw * w
-    const bh = nh * h
+    const x = drawX + nx * drawW
+    const y = drawY + ny * drawH
+    const bw = nw * drawW
+    const bh = nh * drawH
     ctx.strokeStyle = 'rgba(2, 132, 199, 0.95)'
     ctx.lineWidth = 2
     ctx.strokeRect(x, y, bw, bh)

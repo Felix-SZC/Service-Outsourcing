@@ -14,27 +14,19 @@
       </p>
     </div>
     <el-row :gutter="20" class="cards">
-      <el-col :xs="24" :md="8">
+      <el-col :xs="24" :md="12">
         <div class="card entry" @click="go('/offline')">
           <div class="glow" />
           <h3>离线智能分析</h3>
-          <p>上传单张图片或单个视频，对比原图与检测框，统计类别与置信度热力。</p>
+          <p>上传单个或多个图片/视频，支持逐个识别、结果叠加查看与统计导出。</p>
           <el-button type="primary" plain>进入</el-button>
         </div>
       </el-col>
-      <el-col :xs="24" :md="8">
+      <el-col :xs="24" :md="12">
         <div class="card entry" @click="go('/realtime')">
           <div class="glow alt" />
           <h3>实时监控预警</h3>
           <p>双流显示原始流与结果流，滚动告警日志与系统资源仪表盘。</p>
-          <el-button type="primary" plain>进入</el-button>
-        </div>
-      </el-col>
-      <el-col :xs="24" :md="8">
-        <div class="card entry batch" @click="go('/batch')">
-          <div class="glow batch-glow" />
-          <h3>批量上传并识别</h3>
-          <p>一次选择多份图片或视频，批量推理并汇总结果，自动写入历史记录。</p>
           <el-button type="primary" plain>进入</el-button>
         </div>
       </el-col>
@@ -127,11 +119,5 @@ function go(path) {
 }
 .glow.alt {
   background: radial-gradient(circle, rgba(59, 130, 246, 0.28), transparent 70%);
-}
-.batch-glow {
-  background: radial-gradient(circle, rgba(168, 85, 247, 0.22), transparent 70%);
-}
-.card.batch {
-  border-color: rgba(168, 85, 247, 0.35);
 }
 </style>

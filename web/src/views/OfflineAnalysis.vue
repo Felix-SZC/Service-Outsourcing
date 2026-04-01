@@ -8,80 +8,133 @@
           <el-button v-if="demoMode.mode === 'preset'" type="success" :loading="presetLoading" @click="loadPreset">
             一键演示（预置结果）
           </el-button>
-          <el-tag v-if="lastSavedPath" type="info" effect="dark">服务端保存路径：{{ lastSavedPath }}</el-tag>
+          <el-tag v-if="activeItem?.savedPath" type="info" effect="dark">
+            服务端保存路径：{{ activeItem.savedPath }}
+          </el-tag>
         </div>
       </div>
 
       <el-row :gutter="16">
-        <el-col :xs="24" :lg="5" class="col">
+        <el-col :xs="24" :lg="6" class="col">
           <el-card class="panel" shadow="never">
             <template #header>文件上传</template>
             <el-upload
               drag
+              multiple
               :auto-upload="false"
-              :show-file-list="true"
-              :limit="1"
+              :show-file-list="false"
               accept=".jpg,.jpeg,.png,.mp4,.mov"
               :on-change="onFileChange"
-              :on-exceed="onExceed"
             >
               <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
-              <div class="el-upload__text">拖拽或点击上传，支持 JPG/PNG/MP4/MOV</div>
+              <div class="el-upload__text">拖拽或点击上传，支持单个或多个 JPG/PNG/MP4/MOV</div>
             </el-upload>
             <el-alert v-if="fileError" :title="fileError" type="warning" class="mt" show-icon />
             <el-button
               class="mt w-full"
               type="primary"
               :loading="processing"
-              :disabled="!file && demoMode.mode === 'real'"
+              :disabled="!queue.length && demoMode.mode === 'real'"
               @click="runDetect"
             >
-              {{ demoMode.mode === 'real' ? '开始检测（上传后端）' : '使用当前文件生成预置演示' }}
+              {{ demoMode.mode === 'real' ? `开始检测（${queue.length} 个）` : `生成预置结果（${queue.length || 1} 个）` }}
             </el-button>
             <el-progress v-if="processing" :percentage="progress" :stroke-width="10" class="mt" striped striped-flow />
           </el-card>
         </el-col>
 
-        <el-col :xs="24" :lg="12" class="col">
+        <el-col :xs="24" :lg="18" class="col">
           <el-card class="panel tall" shadow="never">
             <template #header>对比视图</template>
-            <el-skeleton v-if="processing && !previewUrl" :rows="6" animated />
-            <div v-else-if="previewUrl" class="compare">
-              <div class="half">
+            <el-skeleton v-if="processing && !activeItem" :rows="6" animated />
+            <div v-else-if="activeItem" class="compare">
+              <div ref="rawHalfRef" class="half">
                 <div class="label">原始</div>
-                <video v-if="kind === 'video'" :src="previewUrl" class="media" controls />
-                <img v-else :src="previewUrl" class="media" alt="" />
+                <div class="tools">
+                  <el-button size="small" text circle @click="openPreview('raw')"><el-icon><ZoomIn /></el-icon></el-button>
+                  <el-button size="small" text circle @click="fullscreenHalf('raw')"><el-icon><FullScreen /></el-icon></el-button>
+                </div>
+                <video v-if="activeItem.type === 'video'" :src="activeItem.previewUrl" class="media" controls />
+                <img v-else :src="activeItem.previewUrl" class="media" alt="" />
               </div>
-              <div class="half">
+              <div ref="resultHalfRef" class="half">
                 <div class="label">检测结果</div>
-                <DetectionOverlay :url="previewUrl" :kind="kind" :detections="detections" />
+                <div class="tools">
+                  <el-button size="small" text circle @click="openPreview('result')"><el-icon><ZoomIn /></el-icon></el-button>
+                  <el-button size="small" text circle @click="fullscreenHalf('result')"><el-icon><FullScreen /></el-icon></el-button>
+                </div>
+                <video
+                  v-if="activeItem.type === 'video' && activeItem.artifacts?.annotated_video"
+                  :src="activeItem.artifacts.annotated_video"
+                  class="media"
+                  controls
+                />
+                <DetectionOverlay
+                  v-else
+                  :url="activeItem.previewUrl"
+                  :kind="activeItem.type"
+                  :detections="detections"
+                />
               </div>
             </div>
-            <el-empty v-else description="请先上传文件或使用一键演示" />
+            <el-empty v-else description="请先上传文件，或在预置模式下使用一键演示" />
+            <el-dialog v-model="previewVisible" :title="previewTitle" width="85%" top="5vh" append-to-body>
+              <video
+                v-if="previewKind === 'video'"
+                :src="previewUrl"
+                class="preview-media"
+                controls
+                autoplay
+                muted
+                loop
+                playsinline
+              />
+              <DetectionOverlay
+                v-else-if="previewUseOverlay"
+                :url="previewUrl"
+                kind="image"
+                :detections="detections"
+                class="preview-overlay"
+              />
+              <img v-else :src="previewUrl" class="preview-media" alt="" />
+            </el-dialog>
           </el-card>
         </el-col>
 
-        <el-col :xs="24" :lg="7" class="col">
-          <el-card class="panel tall" shadow="never">
-            <template #header>
-              <span>统计与导出</span>
-              <el-button size="small" class="fr" type="primary" text @click="exportJson">导出 JSON</el-button>
-            </template>
-            <OfflineCharts :category-count="categoryCount" :detections="detections" />
-          </el-card>
-        </el-col>
       </el-row>
+
+      <el-card v-if="queue.length" class="panel mt" shadow="never">
+        <template #header>任务队列（点击某行可切换预览）</template>
+        <el-table :data="queue" size="small" highlight-current-row @current-change="onCurrentChange">
+          <el-table-column prop="name" label="文件名" min-width="220" />
+          <el-table-column prop="type" label="类型" width="90">
+            <template #default="{ row }">{{ row.type === 'video' ? '视频' : '图片' }}</template>
+          </el-table-column>
+          <el-table-column prop="status" label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="tagType(row.status)" size="small">{{ row.status }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="targets" label="检测数" width="90" align="center" />
+          <el-table-column label="操作" width="110" align="center">
+            <template #default="{ row }">
+              <el-button size="small" type="primary" text :disabled="!row.detections?.length" @click.stop="exportRowResult(row)">
+                导出
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
     </main>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import { UploadFilled } from '@element-plus/icons-vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { UploadFilled, ZoomIn, FullScreen } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import DetectionOverlay from '@/components/offline/DetectionOverlay.vue'
-import OfflineCharts from '@/components/offline/OfflineCharts.vue'
 import { useDemoModeStore } from '@/stores/demoMode'
 import {
   generateDetections,
@@ -104,21 +157,50 @@ function recordOfflineHistory(fileName, isVideo, targetCount) {
   })
 }
 
-const file = ref(null)
 const fileError = ref('')
-const previewUrl = ref('')
-const kind = ref('')
+const queue = ref([])
+const activeIndex = ref(-1)
 const detections = ref([])
 const categoryCount = ref({})
+const resultTimestamp = ref('')
+const resultInferenceMs = ref(0)
+const resultSourceFile = ref('preset')
 const processing = ref(false)
 const progress = ref(0)
 const presetLoading = ref(false)
-const lastSavedPath = ref('')
+const rawHalfRef = ref(null)
+const resultHalfRef = ref(null)
+const previewVisible = ref(false)
+const previewTitle = ref('')
+const previewUrl = ref('')
+const previewKind = ref('image')
+const previewUseOverlay = ref(false)
+
+function onBeforeUnload() {
+  try {
+    navigator.sendBeacon('/api/realtime/stop?cleanup=1', new Blob([], { type: 'text/plain' }))
+  } catch (e) {
+    // 关闭阶段静默处理
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+})
 
 const ALLOW = ['image/jpeg', 'image/png', 'video/mp4', 'video/quicktime']
 
-function onExceed() {
-  ElMessage.warning('一次仅上传一个文件')
+const activeItem = computed(() => queue.value[activeIndex.value] || null)
+
+function tagType(s) {
+  if (s === '完成') return 'success'
+  if (s === '失败') return 'danger'
+  if (s === '处理中') return 'warning'
+  return 'info'
 }
 
 function onFileChange(uploadFile) {
@@ -130,26 +212,44 @@ function onFileChange(uploadFile) {
     fileError.value = '仅支持 JPG、PNG、MP4、MOV'
     return
   }
-  file.value = raw
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
-  previewUrl.value = URL.createObjectURL(raw)
-  kind.value = raw.type.startsWith('video') ? 'video' : 'image'
+  if (queue.value.some((q) => q.name === raw.name && q.size === raw.size)) return
+  queue.value.push({
+    name: raw.name,
+    size: raw.size,
+    type: raw.type.startsWith('video') ? 'video' : 'image',
+    raw,
+    previewUrl: URL.createObjectURL(raw),
+    status: '待处理',
+    targets: '—',
+    detections: [],
+    categoryCount: {},
+    savedPath: '',
+    artifacts: {},
+    timestamp: '',
+    inferenceMs: 0,
+  })
+  if (activeIndex.value === -1) {
+    activeIndex.value = 0
+  }
 }
 
 async function runDetect() {
   if (demoMode.mode === 'real') {
-    if (!file.value) {
-      ElMessage.warning('请先选择文件')
+    if (!queue.value.length) {
+      ElMessage.warning('请先选择文件（可单个或多个）')
       return
     }
-    await runReal()
+    await runQueue()
   } else {
-    await runPresetWithFile()
+    if (!queue.value.length) {
+      await runPresetWithNoFile()
+      return
+    }
+    await runQueue()
   }
 }
 
-/** 预置模式：若已有文件则基于文件名生成随机种子；否则需先点一键演示 */
-async function runPresetWithFile() {
+async function runPresetWithNoFile() {
   processing.value = true
   progress.value = 0
   const steps = [20, 45, 70, 100]
@@ -161,51 +261,85 @@ async function runPresetWithFile() {
   const dets = generateDetections(n)
   detections.value = dets
   categoryCount.value = countByCategory(dets)
-  if (file.value) {
-    recordOfflineHistory(file.value.name, kind.value === 'video', dets.length)
-  }
-  if (!previewUrl.value) {
-    ElMessage.info('预置模式：也可先上传图片/视频再查看叠加效果')
-  }
+  resultTimestamp.value = new Date().toISOString()
+  resultInferenceMs.value = 880
+  resultSourceFile.value = 'preset-demo'
+  ElMessage.info('预置模式：已生成示例结果。上传文件后可查看叠加效果。')
   processing.value = false
 }
 
-async function runReal() {
+async function runQueue() {
   processing.value = true
   progress.value = 0
-  lastSavedPath.value = ''
+
+  for (let i = 0; i < queue.value.length; i += 1) {
+    const item = queue.value[i]
+    if (item.status === '完成') continue
+    item.status = '处理中'
+    activeIndex.value = i
+    try {
+      let result
+      if (demoMode.mode === 'real') {
+        result = await runRealItem(item)
+      } else {
+        result = await runPresetItem(item)
+      }
+      item.detections = result.detections
+      item.categoryCount = result.categoryCount
+      item.savedPath = result.savedPath || ''
+      item.artifacts = result.artifacts || {}
+      item.timestamp = result.timestamp || new Date().toISOString()
+      item.inferenceMs = result.inferenceMs || 0
+      item.targets = result.detections.length
+      item.status = '完成'
+      detections.value = item.detections
+      categoryCount.value = item.categoryCount
+      resultTimestamp.value = item.timestamp
+      resultInferenceMs.value = item.inferenceMs
+      resultSourceFile.value = item.name
+      recordOfflineHistory(item.name, item.type === 'video', item.targets)
+    } catch (e) {
+      console.error(e)
+      item.status = '失败'
+      item.targets = 0
+      ElMessage.error(`${item.name} 处理失败，已跳过`)
+    }
+  }
+  progress.value = 100
+  processing.value = false
+  ElMessage.success('识别流程结束')
+}
+
+async function runRealItem(item) {
   const fd = new FormData()
-  fd.append('file', file.value)
-  try {
-    const res = await request.post('/detect', fd, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-      onUploadProgress: (e) => {
-        if (e.total) progress.value = Math.min(90, Math.round((e.loaded / e.total) * 90))
-      },
-    })
-    progress.value = 100
-    detections.value = res.detections || []
-    categoryCount.value = res.categoryCount || countByCategory(detections.value)
-    lastSavedPath.value = res.saved_path || ''
-    ElMessage.success('检测完成（后端模拟）')
-    if (file.value) {
-      recordOfflineHistory(
-        file.value.name,
-        file.value.type.startsWith('video'),
-        detections.value.length
-      )
-    }
-  } catch (e) {
-    console.error(e)
-    ElMessage.error('后端不可用，已切换为本地预置推理')
-    const dets = generateDetections(12)
-    detections.value = dets
-    categoryCount.value = countByCategory(dets)
-    if (file.value) {
-      recordOfflineHistory(file.value.name, file.value.type.startsWith('video'), dets.length)
-    }
-  } finally {
-    processing.value = false
+  fd.append('file', item.raw)
+  const res = await request.post('/detect', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: (e) => {
+      if (e.total) progress.value = Math.min(95, Math.round((e.loaded / e.total) * 95))
+    },
+  })
+  return {
+    detections: res.detections || [],
+    categoryCount: res.categoryCount || countByCategory(res.detections || []),
+    savedPath: res.saved_path || '',
+    timestamp: res.timestamp || new Date().toISOString(),
+    inferenceMs: Number(res.inference_ms || 0),
+    artifacts: res.artifacts || {},
+  }
+}
+
+async function runPresetItem() {
+  await new Promise((r) => setTimeout(r, 300 + Math.random() * 300))
+  const n = Math.floor(Math.random() * 8) + 8
+  const dets = generateDetections(n)
+  return {
+    detections: dets,
+    categoryCount: countByCategory(dets),
+    savedPath: '',
+    timestamp: new Date().toISOString(),
+    inferenceMs: Math.floor(350 + Math.random() * 450),
+    artifacts: {},
   }
 }
 
@@ -215,24 +349,139 @@ async function loadPreset() {
   const preset = getPresetOfflineResult()
   detections.value = preset.detections
   categoryCount.value = preset.categoryCount
+  resultTimestamp.value = new Date().toISOString()
+  resultInferenceMs.value = 900
+  resultSourceFile.value = 'preset-demo'
   presetLoading.value = false
   ElMessage.success('已加载预置检测结果，可上传媒体查看叠加')
 }
 
-function exportJson() {
-  const payload = {
-    exportAt: new Date().toISOString(),
-    detections: detections.value,
-    categoryCount: categoryCount.value,
+function onCurrentChange(row) {
+  if (!row) return
+  const idx = queue.value.findIndex((q) => q.name === row.name && q.size === row.size)
+  if (idx === -1) return
+  activeIndex.value = idx
+  detections.value = row.detections || []
+  categoryCount.value = row.categoryCount || {}
+  resultTimestamp.value = row.timestamp || ''
+  resultInferenceMs.value = Number(row.inferenceMs || 0)
+  resultSourceFile.value = row.name || 'unknown'
+}
+
+async function downloadArtifact(url, fallbackName = 'artifact') {
+  if (!url) return false
+  try {
+    const res = await fetch(url, { credentials: 'same-origin' })
+    if (!res.ok) return false
+    const blob = await res.blob()
+    const objectUrl = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const cleanUrl = String(url).split('?')[0]
+    const nameFromUrl = cleanUrl.split('/').pop() || ''
+    a.href = objectUrl
+    a.download = nameFromUrl || `${fallbackName}-${Date.now()}`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(objectUrl)
+    return true
+  } catch (e) {
+    console.error(e)
+    return false
   }
+}
+
+function exportPayloadFromResult({ sourceFile, timestamp, inferenceMs, detections: dets, categoryCount: counts }) {
+  return {
+    sourceFile,
+    mode: demoMode.mode,
+    timestamp,
+    inferenceMs,
+    detections: (dets || []).map((d) => ({
+      label: d.label,
+      confidence: d.confidence,
+      box: d.box,
+    })),
+    categoryCount: counts || {},
+  }
+}
+
+function triggerDownload(payload, namePrefix) {
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `offline-detect-${Date.now()}.json`
+  a.download = `${namePrefix}-${Date.now()}.json`
   a.click()
   URL.revokeObjectURL(a.href)
-  ElMessage.success('已导出')
 }
+
+async function exportRowResult(row) {
+  // 一键导出：视频优先导出逐帧对应 JSON；图片导出汇总 JSON
+  if (row.type === 'video' && row.artifacts?.frame_json) {
+    await downloadArtifact(row.artifacts.frame_json, 'frame_detections.json')
+  } else {
+    const payload = exportPayloadFromResult({
+      sourceFile: row.name || 'unknown',
+      timestamp: row.timestamp || new Date().toISOString(),
+      inferenceMs: Number(row.inferenceMs || 0),
+      detections: row.detections || [],
+      categoryCount: row.categoryCount || {},
+    })
+    triggerDownload(payload, 'offline-item')
+  }
+  const tasks = []
+  if (row.artifacts?.annotated_video) tasks.push([row.artifacts.annotated_video, 'annotated.mp4'])
+  if (row.artifacts?.frames_zip) tasks.push([row.artifacts.frames_zip, 'frames.zip'])
+  if (row.artifacts?.annotated_image) tasks.push([row.artifacts.annotated_image, 'annotated.jpg'])
+
+  let okCount = 0
+  for (const [url, name] of tasks) {
+    const ok = await downloadArtifact(url, name)
+    if (ok) okCount += 1
+  }
+  if (!tasks.length) {
+    ElMessage.success(`已导出 ${row.name}（仅 JSON）`)
+    return
+  }
+  if (okCount === tasks.length) {
+    ElMessage.success(`已导出 ${row.name}（JSON + ${okCount} 个文件）`)
+    return
+  }
+  ElMessage.warning(`已导出 ${row.name}（JSON 已下载，附件成功 ${okCount}/${tasks.length}）`)
+}
+
+function openPreview(which) {
+  if (!activeItem.value) return
+  if (which === 'raw') {
+    previewTitle.value = '原始画面 - 放大预览'
+    previewUrl.value = activeItem.value.previewUrl
+    previewKind.value = activeItem.value.type === 'video' ? 'video' : 'image'
+    previewUseOverlay.value = false
+  } else {
+    previewTitle.value = '检测结果 - 放大预览'
+    if (activeItem.value.type === 'video' && activeItem.value.artifacts?.annotated_video) {
+      previewUrl.value = activeItem.value.artifacts.annotated_video
+      previewKind.value = 'video'
+      previewUseOverlay.value = false
+    } else {
+      previewUrl.value = activeItem.value.previewUrl
+      previewKind.value = 'image'
+      previewUseOverlay.value = true
+    }
+  }
+  previewVisible.value = true
+}
+
+async function fullscreenHalf(which) {
+  const el = which === 'raw' ? rawHalfRef.value : resultHalfRef.value
+  if (!el || !el.requestFullscreen) return
+  try {
+    await el.requestFullscreen()
+  } catch (e) {
+    ElMessage.warning('当前浏览器不支持全屏或已被拦截')
+  }
+}
+
 </script>
 
 <style scoped lang="scss">
@@ -241,7 +490,7 @@ function exportJson() {
   background: transparent;
 }
 .main {
-  max-width: 1600px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 16px 20px 32px;
 }
@@ -273,16 +522,16 @@ function exportJson() {
   min-height: 200px;
 }
 .panel.tall {
-  min-height: 520px;
+  min-height: 500px;
 }
 .mt {
   margin-top: 12px;
 }
+.mt :deep(.el-table) {
+  cursor: pointer;
+}
 .w-full {
   width: 100%;
-}
-.fr {
-  float: right;
 }
 .compare {
   display: grid;
@@ -291,6 +540,18 @@ function exportJson() {
 }
 .half {
   position: relative;
+}
+.tools {
+  position: absolute;
+  z-index: 3;
+  right: 8px;
+  top: 8px;
+  display: flex;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(14, 165, 233, 0.35);
+  border-radius: 8px;
+  padding: 2px 4px;
 }
 .label {
   position: absolute;
@@ -312,6 +573,17 @@ function exportJson() {
   background: #f1f5f9;
   border-radius: 10px;
   border: 1px solid rgba(14, 165, 233, 0.3);
+}
+.preview-media {
+  width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+  background: #000;
+  border-radius: 8px;
+}
+.preview-overlay {
+  width: 100%;
+  max-height: 75vh;
 }
 @media (max-width: 992px) {
   .compare {

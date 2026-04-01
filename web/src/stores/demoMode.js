@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 /** 代码配置区：运行时不提供前端切换入口 */
-const DEMO_MODE = 'preset' // 可选：'real' | 'preset'
+const DEMO_MODE = 'real' // 可选：'real' | 'preset'
 const SHOW_MODE_HINT = true // 控制首页是否显示模式提示文案
 const VALID_MODES = ['real', 'preset']
 
