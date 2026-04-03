@@ -8,7 +8,7 @@
 TRAIN_CONFIG = {
     # ===== 基本必需参数 =====
     "data": "VisDrone_merge7.yaml",  # 数据集配置文件路径
-    "epochs": 130,  # 训练轮数（配合 patience 提前停止）
+    "epochs": 200,  # 训练轮数（配合 patience 提前停止）
     "batch": 8,  # batch size
     "imgsz": 1024,  # 输入图片尺寸（32 的倍数，减少 stride 对齐告警）
 
@@ -20,7 +20,7 @@ TRAIN_CONFIG = {
 
     # ===== 日志 / 输出目录 =====
     "project": None,  # 指定保存工程根目录；None 用默认 runs/detect
-    "name": "yolo26s-p2-mseaf_1024sz_reg_merge7",  # 本次实验子目录名
+    "name": "yolo26s-p2-mseaf_1024sz_reg_merge7_PRO3",  # 本次实验子目录名
     "exist_ok": False,  # 目录已存在时是否覆盖；False 会自动加后缀
     "verbose": True,  # 是否打印详细日志
 
@@ -36,12 +36,12 @@ TRAIN_CONFIG = {
     # "cos_lr": False,          # 是否使用余弦退火学习率
     # "multi_scale": 0.0,       # 多尺度训练，>0 时启用
     "resume": False,          # 是否从某个权重/断点继续训练
-    "patience": 18,           # 早停轮数，验证集长期不提升则停止
+    "patience": 25,           # 早停轮数，验证集长期不提升则停止
     "cos_lr": True,           # 余弦退火学习率
-    "lr0": 0.003,             # 初始学习率
+    "lr0": 0.005,             # 初始学习率
     "lrf": 0.01,              # 最终学习率比例（默认 0.01）
-    "weight_decay": 0.002,   # 增大权重衰减，抑制过拟合
-    "dropout": 0.15,           # 轻量 dropout 正则
+    "weight_decay": 0.001,   # 增大权重衰减，抑制过拟合
+    "dropout": 0.1,           # 轻量 dropout 正则
     # "warmup_epochs": 3.0,     # warmup 轮数
     # "weight_decay": 0.0005,   # 权重衰减
     # "momentum": 0.937,        # 动量
@@ -55,7 +55,7 @@ TRAIN_CONFIG = {
     "mosaic": 1.0,            # mosaic 增强强度
     "close_mosaic": 30,       # 在最后 n 个 epoch 关闭 Mosaic
     # ===== 额外推荐的数据增强（从轻量开始）=====
-    "mixup": 0.15,            # MixUp 概率
+    "mixup": 0.0,            # MixUp 概率
     # "cutmix": 0.1,           # CutMix 概率
     # RandomPerspective 相关增强（由 degrees/translate/scale/shear/perspective 共同生效）
     # "shear": 1.0,            # 剪切角（deg），建议 0.0~2.0
