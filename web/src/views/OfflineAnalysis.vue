@@ -6,7 +6,7 @@
         <h2>离线智能分析</h2>
         <div class="actions">
           <el-button v-if="demoMode.mode === 'preset'" type="success" :loading="presetLoading" @click="loadPreset">
-            一键演示（预置结果）
+            加载示例结果
           </el-button>
           <el-tag v-if="activeItem?.savedPath" type="info" effect="dark">
             服务端保存路径：{{ activeItem.savedPath }}
@@ -14,8 +14,69 @@
         </div>
       </div>
 
-      <el-row :gutter="16">
-        <el-col :xs="24" :lg="6" class="col">
+      <el-card class="panel compare-card" shadow="never">
+        <template #header>对比视图</template>
+        <el-skeleton v-if="processing && !activeItem" :rows="6" animated />
+        <div v-else-if="activeItem" class="compare">
+          <div ref="rawHalfRef" class="half">
+            <div class="label">原始</div>
+            <div class="tools">
+              <el-button size="small" text circle @click="openPreview('raw')"><el-icon><ZoomIn /></el-icon></el-button>
+              <el-button size="small" text circle @click="fullscreenHalf('raw')"><el-icon><FullScreen /></el-icon></el-button>
+            </div>
+            <div class="media-wrap">
+              <video v-if="activeItem.type === 'video'" :src="activeItem.previewUrl" class="media" controls />
+              <img v-else :src="activeItem.previewUrl" class="media" alt="" />
+            </div>
+          </div>
+          <div ref="resultHalfRef" class="half">
+            <div class="label">检测结果</div>
+            <div class="tools">
+              <el-button size="small" text circle @click="openPreview('result')"><el-icon><ZoomIn /></el-icon></el-button>
+              <el-button size="small" text circle @click="fullscreenHalf('result')"><el-icon><FullScreen /></el-icon></el-button>
+            </div>
+            <div class="media-wrap">
+              <video
+                v-if="activeItem.type === 'video' && activeItem.artifacts?.annotated_video"
+                :src="activeItem.artifacts.annotated_video"
+                class="media"
+                controls
+              />
+              <DetectionOverlay
+                v-else
+                class="overlay-fill"
+                :url="activeItem.previewUrl"
+                :kind="activeItem.type"
+                :detections="detections"
+              />
+            </div>
+          </div>
+        </div>
+        <el-empty v-else description="请上传文件后开始检测，或使用下方「加载示例结果」体验叠加效果" />
+        <el-dialog v-model="previewVisible" :title="previewTitle" width="85%" top="5vh" append-to-body>
+          <video
+            v-if="previewKind === 'video'"
+            :src="previewUrl"
+            class="preview-media"
+            controls
+            autoplay
+            muted
+            loop
+            playsinline
+          />
+          <DetectionOverlay
+            v-else-if="previewUseOverlay"
+            :url="previewUrl"
+            kind="image"
+            :detections="detections"
+            class="preview-overlay"
+          />
+          <img v-else :src="previewUrl" class="preview-media" alt="" />
+        </el-dialog>
+      </el-card>
+
+      <el-row :gutter="16" class="bottom-row">
+        <el-col :xs="24" :lg="9" class="col">
           <el-card class="panel" shadow="never">
             <template #header>文件上传</template>
             <el-upload
@@ -37,94 +98,41 @@
               :disabled="!queue.length && demoMode.mode === 'real'"
               @click="runDetect"
             >
-              {{ demoMode.mode === 'real' ? `开始检测（${queue.length} 个）` : `生成预置结果（${queue.length || 1} 个）` }}
+              {{ demoMode.mode === 'real' ? `开始检测（${queue.length} 个）` : `开始处理（${queue.length || 1} 个）` }}
             </el-button>
             <el-progress v-if="processing" :percentage="progress" :stroke-width="10" class="mt" striped striped-flow />
           </el-card>
         </el-col>
 
-        <el-col :xs="24" :lg="18" class="col">
-          <el-card class="panel tall" shadow="never">
-            <template #header>对比视图</template>
-            <el-skeleton v-if="processing && !activeItem" :rows="6" animated />
-            <div v-else-if="activeItem" class="compare">
-              <div ref="rawHalfRef" class="half">
-                <div class="label">原始</div>
-                <div class="tools">
-                  <el-button size="small" text circle @click="openPreview('raw')"><el-icon><ZoomIn /></el-icon></el-button>
-                  <el-button size="small" text circle @click="fullscreenHalf('raw')"><el-icon><FullScreen /></el-icon></el-button>
-                </div>
-                <video v-if="activeItem.type === 'video'" :src="activeItem.previewUrl" class="media" controls />
-                <img v-else :src="activeItem.previewUrl" class="media" alt="" />
-              </div>
-              <div ref="resultHalfRef" class="half">
-                <div class="label">检测结果</div>
-                <div class="tools">
-                  <el-button size="small" text circle @click="openPreview('result')"><el-icon><ZoomIn /></el-icon></el-button>
-                  <el-button size="small" text circle @click="fullscreenHalf('result')"><el-icon><FullScreen /></el-icon></el-button>
-                </div>
-                <video
-                  v-if="activeItem.type === 'video' && activeItem.artifacts?.annotated_video"
-                  :src="activeItem.artifacts.annotated_video"
-                  class="media"
-                  controls
-                />
-                <DetectionOverlay
-                  v-else
-                  :url="activeItem.previewUrl"
-                  :kind="activeItem.type"
-                  :detections="detections"
-                />
-              </div>
-            </div>
-            <el-empty v-else description="请先上传文件，或在预置模式下使用一键演示" />
-            <el-dialog v-model="previewVisible" :title="previewTitle" width="85%" top="5vh" append-to-body>
-              <video
-                v-if="previewKind === 'video'"
-                :src="previewUrl"
-                class="preview-media"
-                controls
-                autoplay
-                muted
-                loop
-                playsinline
-              />
-              <DetectionOverlay
-                v-else-if="previewUseOverlay"
-                :url="previewUrl"
-                kind="image"
-                :detections="detections"
-                class="preview-overlay"
-              />
-              <img v-else :src="previewUrl" class="preview-media" alt="" />
-            </el-dialog>
+        <el-col :xs="24" :lg="15" class="col">
+          <el-card v-if="queue.length" class="panel queue-card" shadow="never">
+            <template #header>任务队列（点击行切换预览）</template>
+            <el-table :data="queue" size="small" highlight-current-row @current-change="onCurrentChange">
+              <el-table-column prop="name" label="文件名" min-width="200" />
+              <el-table-column prop="type" label="类型" width="80">
+                <template #default="{ row }">{{ row.type === 'video' ? '视频' : '图片' }}</template>
+              </el-table-column>
+              <el-table-column prop="status" label="状态" width="100">
+                <template #default="{ row }">
+                  <el-tag :type="tagType(row.status)" size="small">{{ row.status }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="targets" label="检测数" width="80" align="center" />
+              <el-table-column label="操作" width="100" align="center">
+                <template #default="{ row }">
+                  <el-button size="small" type="primary" text :disabled="!row.detections?.length" @click.stop="exportRowResult(row)">
+                    导出
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-card>
+          <el-card v-else class="panel queue-card queue-placeholder" shadow="never">
+            <template #header>任务队列</template>
+            <p class="queue-hint">上传文件后将在此显示队列，可点击行切换对比视图。</p>
           </el-card>
         </el-col>
-
       </el-row>
-
-      <el-card v-if="queue.length" class="panel mt" shadow="never">
-        <template #header>任务队列（点击某行可切换预览）</template>
-        <el-table :data="queue" size="small" highlight-current-row @current-change="onCurrentChange">
-          <el-table-column prop="name" label="文件名" min-width="220" />
-          <el-table-column prop="type" label="类型" width="90">
-            <template #default="{ row }">{{ row.type === 'video' ? '视频' : '图片' }}</template>
-          </el-table-column>
-          <el-table-column prop="status" label="状态" width="110">
-            <template #default="{ row }">
-              <el-tag :type="tagType(row.status)" size="small">{{ row.status }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="targets" label="检测数" width="90" align="center" />
-          <el-table-column label="操作" width="110" align="center">
-            <template #default="{ row }">
-              <el-button size="small" type="primary" text :disabled="!row.detections?.length" @click.stop="exportRowResult(row)">
-                导出
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-card>
     </main>
   </div>
 </template>
@@ -264,7 +272,7 @@ async function runPresetWithNoFile() {
   resultTimestamp.value = new Date().toISOString()
   resultInferenceMs.value = 880
   resultSourceFile.value = 'preset-demo'
-  ElMessage.info('预置模式：已生成示例结果。上传文件后可查看叠加效果。')
+  ElMessage.info('已生成示例检测结果。上传文件后可查看叠加效果。')
   processing.value = false
 }
 
@@ -353,7 +361,7 @@ async function loadPreset() {
   resultInferenceMs.value = 900
   resultSourceFile.value = 'preset-demo'
   presetLoading.value = false
-  ElMessage.success('已加载预置检测结果，可上传媒体查看叠加')
+  ElMessage.success('已加载示例检测结果，可上传媒体查看叠加')
 }
 
 function onCurrentChange(row) {
@@ -490,9 +498,9 @@ async function fullscreenHalf(which) {
   background: transparent;
 }
 .main {
-  max-width: 1280px;
+  max-width: 1400px;
   margin: 0 auto;
-  padding: 16px 20px 32px;
+  padding: 16px 20px 40px;
 }
 .toolbar {
   display: flex;
@@ -519,10 +527,23 @@ async function fullscreenHalf(which) {
 }
 .panel {
   background: rgba(255, 255, 255, 0.94) !important;
-  min-height: 200px;
+  min-height: 120px;
 }
-.panel.tall {
-  min-height: 500px;
+.compare-card :deep(.el-card__body) {
+  padding: 12px 14px 16px;
+}
+.bottom-row {
+  margin-top: 16px;
+}
+.queue-card :deep(.el-card__body) {
+  padding: 8px 12px 12px;
+}
+.queue-placeholder .queue-hint {
+  margin: 0;
+  padding: 12px 4px;
+  font-size: 13px;
+  color: #94a3b8;
+  line-height: 1.6;
 }
 .mt {
   margin-top: 12px;
@@ -536,14 +557,18 @@ async function fullscreenHalf(which) {
 .compare {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 14px;
+  align-items: stretch;
 }
 .half {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: min(64vh, 820px);
 }
 .tools {
   position: absolute;
-  z-index: 3;
+  z-index: 5;
   right: 8px;
   top: 8px;
   display: flex;
@@ -555,7 +580,7 @@ async function fullscreenHalf(which) {
 }
 .label {
   position: absolute;
-  z-index: 2;
+  z-index: 4;
   top: 8px;
   left: 8px;
   background: rgba(255, 255, 255, 0.92);
@@ -566,13 +591,23 @@ async function fullscreenHalf(which) {
   color: #0369a1;
   border: 1px solid rgba(14, 165, 233, 0.45);
 }
-.media {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: contain;
+.media-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: min(60vh, 780px);
   background: #f1f5f9;
   border-radius: 10px;
   border: 1px solid rgba(14, 165, 233, 0.3);
+  overflow: hidden;
+}
+.media {
+  width: 100%;
+  height: 100%;
+  max-height: min(72vh, 900px);
+  object-fit: contain;
+  display: block;
 }
 .preview-media {
   width: 100%;
@@ -588,6 +623,12 @@ async function fullscreenHalf(which) {
 @media (max-width: 992px) {
   .compare {
     grid-template-columns: 1fr;
+  }
+  .half {
+    min-height: min(42vh, 520px);
+  }
+  .media-wrap {
+    min-height: min(40vh, 480px);
   }
 }
 </style>

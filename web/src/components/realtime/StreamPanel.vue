@@ -1,5 +1,5 @@
 <template>
-  <div class="stream-box">
+  <div class="stream-box" :class="{ large }">
     <div class="tag">{{ label }}</div>
     <img
       v-if="showImage"
@@ -61,11 +61,13 @@ import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 
 const props = defineProps({
   label: { type: String, default: '' },
-  /** 演示用本地视频，放置于 public/demo.mp4 可自动播放 */
+  /** 本地或后端回传的视频/图片地址，public/demo.mp4 可自动播放 */
   videoSrc: { type: String, default: '/demo.mp4' },
   variant: { type: String, default: 'raw' },
   rtspUrl: { type: String, default: 'rtsp://192.168.1.100:554/uav' },
   running: { type: Boolean, default: false },
+  /** 大屏模式：占满更高视口，适合主界面双路预览 */
+  large: { type: Boolean, default: false },
 })
 
 const videoRef = ref(null)
@@ -128,7 +130,7 @@ function drawFallback() {
   }
   ctx.fillStyle = '#475569'
   ctx.font = '600 13px sans-serif'
-  ctx.fillText(props.variant === 'raw' ? '原始视频流（模拟）' : '算法输出叠加（模拟）', 14, 24)
+  ctx.fillText(props.variant === 'raw' ? '原始视频流' : '检测叠加输出', 14, 24)
   t += 1
   raf = requestAnimationFrame(drawFallback)
 }
@@ -173,6 +175,11 @@ onUnmounted(() => {
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid rgba(14, 165, 233, 0.35);
+}
+.stream-box.large {
+  aspect-ratio: auto;
+  min-height: clamp(260px, 54vh, 820px);
+  height: clamp(260px, 54vh, 820px);
 }
 .tag {
   position: absolute;

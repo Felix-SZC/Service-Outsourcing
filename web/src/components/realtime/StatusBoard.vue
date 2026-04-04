@@ -1,5 +1,5 @@
 <template>
-  <div class="board">
+  <div class="board" :class="{ compact }">
     <div ref="cpuRef" class="gauge" />
     <div class="nums">
       <div class="cell">
@@ -27,6 +27,7 @@ const props = defineProps({
     type: Object,
     default: () => ({ cpu: 40, mem: 55, temp: 48, fps: 24 }),
   },
+  compact: { type: Boolean, default: false },
 })
 
 const cpuRef = ref(null)
@@ -77,6 +78,13 @@ watch(
   () => render()
 )
 
+watch(
+  () => props.compact,
+  () => {
+    setTimeout(() => chart?.resize(), 50)
+  }
+)
+
 function onResize() {
   chart?.resize()
 }
@@ -99,6 +107,21 @@ onUnmounted(() => {
   grid-template-columns: 200px 1fr;
   gap: 12px;
   align-items: stretch;
+}
+.board.compact {
+  grid-template-columns: 160px 1fr;
+}
+.board.compact .gauge {
+  height: 140px;
+}
+.board.compact .nums {
+  gap: 8px;
+}
+.board.compact .cell {
+  padding: 8px 10px;
+}
+.board.compact .v {
+  font-size: 1.2rem;
 }
 .gauge {
   height: 180px;

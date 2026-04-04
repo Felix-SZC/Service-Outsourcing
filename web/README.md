@@ -18,6 +18,8 @@ npm run dev
 
 访问：<http://localhost:5173>
 
+未登录访问受保护页面会先进入 **欢迎页**（`/welcome`），点击「立即登录」进入登录页；登录前须勾选同意《用户隐私保护协议》。自定义欢迎页背景图：将图片放到 `web/public/landing-bg.jpg`（文件名固定），页面会以 `background-size: cover` 铺满；无此文件时仅显示深蓝渐变遮罩。
+
 ## 3) 处理模式（现在由代码配置）
 
 模式不再在网页切换，请到 `src/stores/demoMode.js` 修改：

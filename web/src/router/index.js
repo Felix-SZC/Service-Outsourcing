@@ -3,6 +3,18 @@ import { useUserStore } from '@/stores/user'
 
 const routes = [
   {
+    path: '/welcome',
+    name: 'Welcome',
+    component: () => import('@/views/Landing.vue'),
+    meta: { public: true, title: '欢迎' },
+  },
+  {
+    path: '/privacy',
+    name: 'Privacy',
+    component: () => import('@/views/Privacy.vue'),
+    meta: { public: true, title: '隐私协议' },
+  },
+  {
     path: '/login',
     name: 'Login',
     component: () => import('@/views/Login.vue'),
@@ -82,12 +94,17 @@ router.beforeEach((to, from, next) => {
     return
   }
 
+  if (to.name === 'Welcome' && user.isLoggedIn) {
+    next({ path: '/' })
+    return
+  }
+
   if (to.meta.public) {
     next()
     return
   }
   if (to.meta.requiresAuth && !user.isLoggedIn) {
-    next({ name: 'Login', query: { redirect: to.fullPath } })
+    next({ name: 'Welcome', query: { redirect: to.fullPath } })
     return
   }
   if (to.meta.requiresAdmin && !user.isAdmin) {

@@ -129,6 +129,23 @@ onUnmounted(() => {
   overflow: hidden;
   border: 1px solid rgba(14, 165, 233, 0.35);
 }
+.wrap.overlay-fill {
+  aspect-ratio: unset;
+  flex: 1;
+  align-self: stretch;
+  min-height: min(58vh, 760px);
+  display: flex;
+  flex-direction: column;
+}
+.wrap.overlay-fill .media {
+  flex: 1;
+  min-height: 0;
+  object-fit: contain;
+}
+.wrap.overlay-fill .overlay {
+  position: absolute;
+  inset: 0;
+}
 .media {
   width: 100%;
   height: 100%;
