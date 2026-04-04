@@ -57,3 +57,9 @@ npm run preview
 - 提示后端不可用：确认已启动 `web/server/app.py`，且模式为 `real`
 - `ModuleNotFoundError`：在当前 Python 环境执行 `python -m pip install -r requirements.txt`
 - 图表不显示：先执行 `npm install`，再刷新页面
+
+
+
+
+
+localStorage.clear(); // 清空本地存储

@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import { ElMessage } from 'element-plus'
 
 const routes = [
   {
@@ -27,8 +28,41 @@ const routes = [
     meta: { public: true, title: '注册' },
   },
   {
+    path: '/admin/login',
+    name: 'AdminLogin',
+    component: () => import('@/views/AdminLogin.vue'),
+    meta: { public: true, title: '管理员登录' },
+  },
+  {
+    path: '/admin',
+    component: () => import('@/layouts/AdminLayout.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true },
+    children: [
+      {
+        path: '',
+        redirect: '/admin/users',
+      },
+      {
+        path: 'users',
+        name: 'AdminUsers',
+        component: () => import('@/views/admin/AdminUsers.vue'),
+        meta: { title: '用户管理' },
+      },
+      {
+        path: 'tasks',
+        name: 'AdminTasks',
+        component: () => import('@/views/admin/AdminTasks.vue'),
+        meta: { title: '数据处理' },
+      },
+    ],
+  },
+  {
     path: '/',
-    name: 'Home',
+    redirect: '/welcome',
+  },
+  {
+    path: '/dashboard',
+    name: 'Dashboard',
     component: () => import('@/views/Dashboard.vue'),
     meta: { requiresAuth: true, title: '首页' },
   },
@@ -89,13 +123,17 @@ router.beforeEach((to, from, next) => {
     ? `${to.meta.title} · 凌云智感`
     : '凌云智感 - 实时航拍智能分析系统'
 
-  if (to.meta.public && user.isLoggedIn && (to.name === 'Login' || to.name === 'Register')) {
-    next({ path: '/' })
+  if (
+    to.meta.public &&
+    user.isLoggedIn &&
+    (to.name === 'Login' || to.name === 'Register' || to.name === 'AdminLogin')
+  ) {
+    next({ path: user.isAdmin ? '/admin/users' : '/dashboard' })
     return
   }
 
   if (to.name === 'Welcome' && user.isLoggedIn) {
-    next({ path: '/' })
+    next({ path: user.isAdmin ? '/admin/users' : '/dashboard' })
     return
   }
 
@@ -108,7 +146,8 @@ router.beforeEach((to, from, next) => {
     return
   }
   if (to.meta.requiresAdmin && !user.isAdmin) {
-    next({ path: '/' })
+    ElMessage.error('您没有权限访问此页面')
+    next({ path: '/dashboard' })
     return
   }
   next()

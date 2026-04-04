@@ -1,0 +1,227 @@
+// Extracted from Login.vue, Register.vue, and AdminLogin.vue
+// to maintain a consistent style across authentication pages.
+
+$primary: #0284c7;
+$primary-light: #0ea5e9;
+$cyan: #06b6d4;
+$bg-dark: #0f172a;
+$text-dark: #475569;
+
+.login-page { // Re-using login-page for all auth pages
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+  position: relative;
+  overflow: hidden;
+  background: #f0f9ff;
+}
+
+.global-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.bg-image {
+  position: absolute;
+  inset: 0;
+  background: url('/landing-bg.jpg') no-repeat center center / cover;
+}
+.bg-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, rgba(255, 255, 255, 0.8) 0%, rgba(224, 242, 254, 0.4) 100%);
+}
+
+.card {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 480px; 
+  background: transparent;
+  border-radius: 28px;
+  overflow: hidden;
+  box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.1);
+  backdrop-filter: blur(20px);
+}
+
+.card-content-wrapper {
+  position: relative;
+  padding: 40px 40px;
+}
+
+.left-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.92);
+  z-index: 0;
+}
+
+.content-box {
+  position: relative;
+  z-index: 1;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 2.25rem;
+  font-weight: 800;
+  color: $bg-dark;
+  text-align: center;
+  letter-spacing: -0.025em;
+}
+
+.welcome-section {
+  margin: 16px 0 40px;
+  text-align: center;
+}
+
+.card-desc {
+  margin: 0;
+  font-size: 0.95rem;
+  color: $text-dark;
+  line-height: 1.6;
+}
+
+.register-hint {
+  margin-top: 10px;
+  font-size: 0.9rem;
+  color: $text-dark;
+  
+  .link-register {
+    color: $primary;
+    font-weight: 700;
+    text-decoration: none;
+    margin-left: 6px;
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 32px; // 增加间距
+}
+
+.field {
+  position: relative;
+}
+
+.label {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  font-size: 1rem; // 增大字体
+  color: #94a3b8;
+  font-weight: 400;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: none;
+}
+
+.input-line {
+  width: 100%;
+  border: none;
+  border-bottom: 2px solid #e2e8f0;
+  padding: 10px 0;
+  font-size: 1.1rem;
+  color: $bg-dark;
+  background: transparent;
+  outline: none;
+  transition: all 0.3s;
+}
+
+// 当输入框被聚焦或已有内容时，触发标签的浮动效果
+.input-line:focus + .label,
+.input-line:not(:placeholder-shown) + .label {
+  top: -10px;
+  transform: translateY(0);
+  font-size: 0.8rem;
+  color: $primary;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.input-line:focus {
+  border-bottom-color: $primary;
+}
+
+.privacy-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.check-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+  color: $text-dark;
+  cursor: pointer;
+}
+.privacy-link {
+  font-size: 0.85rem;
+  color: $primary;
+  text-decoration: none;
+  &:hover { text-decoration: underline; }
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.btn-primary {
+  width: 100%;
+  border: none;
+  cursor: pointer;
+  padding: 16px;
+  border-radius: 14px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, $primary-light 0%, $primary 100%);
+  box-shadow: 0 10px 20px -5px rgba(2, 132, 199, 0.4);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  
+  &:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 15px 25px -5px rgba(2, 132, 199, 0.5);
+    filter: brightness(1.05);
+  }
+  
+  &:active:not(:disabled) {
+    transform: translateY(0);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background: #94a3b8;
+    box-shadow: none;
+  }
+}
+
+.link-admin, .link-back {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-size: 0.85rem;
+  text-decoration: none;
+  cursor: pointer;
+  align-self: center;
+  transition: color 0.2s;
+  &:hover { color: $bg-dark; }
+}
+
+@media (max-width: 480px) {
+  .card-content-wrapper {
+    padding: 50px 30px;
+  }
+}

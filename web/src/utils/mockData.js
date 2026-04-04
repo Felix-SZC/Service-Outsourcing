@@ -3,7 +3,7 @@
  */
 import Mock from 'mockjs'
 
-const CATEGORIES = ['行人', '车辆', '建筑物', '动物', '其他']
+const CATEGORIES = ['person', 'bicycle', 'car', 'freight_vehicle', 'tricycle', 'bus', 'motor']
 
 /** 生成近似正态分布的置信度 (0.6~0.99) */
 function normalConfidence(mean = 0.85, sigma = 0.06) {
@@ -43,12 +43,9 @@ export function generateDetections(n = 12) {
   return list
 }
 
-/** 按类别统计数量 */
+/** 仅统计真正检测到的类别数量 */
 export function countByCategory(detections) {
   const map = {}
-  CATEGORIES.forEach((c) => {
-    map[c] = 0
-  })
   detections.forEach((d) => {
     map[d.label] = (map[d.label] || 0) + 1
   })

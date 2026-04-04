@@ -1,5 +1,5 @@
 <template>
-  <div class="register-page">
+  <div class="register-page login-page">
     <div class="global-bg" aria-hidden="true">
       <div class="bg-image" />
       <div class="bg-overlay" />
@@ -18,38 +18,41 @@
           </div>
 
           <form class="form" @submit.prevent="onSubmit">
-            <label class="field">
-              <span class="label">用户名</span>
+            <div class="field">
               <input
                 v-model="form.username"
                 type="text"
                 class="input-line"
+                id="username"
                 placeholder=" "
                 autocomplete="username"
               />
-            </label>
+               <label for="username" class="label">用户名</label>
+            </div>
 
-            <label class="field">
-              <span class="label">密码</span>
+            <div class="field">
               <input
                 v-model="form.password"
                 type="password"
                 class="input-line"
+                id="password"
                 placeholder=" "
                 autocomplete="new-password"
               />
-            </label>
+              <label for="password" class="label">密码</label>
+            </div>
 
-            <label class="field">
-              <span class="label">确认密码</span>
+            <div class="field">
               <input
                 v-model="form.confirm"
                 type="password"
                 class="input-line"
+                id="confirm_password"
                 placeholder=" "
                 autocomplete="new-password"
               />
-            </label>
+              <label for="confirm_password" class="label">确认密码</label>
+            </div>
 
             <div class="actions">
               <button type="submit" class="btn-primary" :disabled="loading">
@@ -72,8 +75,10 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
+const userStore = useUserStore()
 const form = ref({ username: '', password: '', confirm: '' })
 const loading = ref(false)
 
@@ -92,166 +97,51 @@ async function onSubmit() {
   }
   
   loading.value = true
-  // 模拟注册请求
-  await new Promise((r) => setTimeout(r, 800))
-  ElMessage.success('注册成功，请登录')
+  await new Promise((r) => setTimeout(r, 400))
+  
+  const { success, message } = userStore.register({
+    username: form.value.username.trim(),
+    password: form.value.password,
+  })
+
+  if (success) {
+    ElMessage.success('注册成功，请登录')
+    router.replace('/login')
+  } else {
+    ElMessage.error(message)
+  }
   loading.value = false
-  router.replace('/login')
 }
 </script>
 
 <style scoped lang="scss">
-// 保持变量与登录页一致
-$primary: #0284c7;
-$primary-light: #0ea5e9;
-$bg-dark: #0f172a;
-$text-dark: #475569;
+@import '@/assets/styles/login-shared.scss';
 
-.register-page {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px 16px;
-  position: relative;
-  overflow: hidden;
-  background: #f0f9ff;
-}
-
-.global-bg {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-}
-.bg-image {
-  position: absolute;
-  inset: 0;
-  background: url('/landing-bg.jpg') no-repeat center center / cover;
-}
-.bg-overlay {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(110deg, rgba(255, 255, 255, 0.85) 0%, rgba(224, 242, 254, 0.5) 100%);
-}
-
+// Unique styles for Register.vue can be added here if needed
+// For example, adjusting the card width for more fields:
 .card {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  max-width: 460px; /* 注册表单内容多，宽度稍微收紧一点更显精致 */
-  background: transparent;
-  border-radius: 28px;
-  overflow: hidden;
-  box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.1);
-  backdrop-filter: blur(20px);
+  max-width: 460px;
 }
-
 .card-content-wrapper {
-  position: relative;
-  padding: 45px 45px; /* 紧凑型 Padding */
+  padding: 45px 45px;
 }
-
-.left-overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(255, 255, 255, 0.92);
-  z-index: 0;
-}
-
-.content-box {
-  position: relative;
-  z-index: 1;
-}
-
-.card-title {
-  margin: 0;
-  font-size: 2rem;
-  font-weight: 800;
-  color: $bg-dark;
-  text-align: center;
-  letter-spacing: -0.025em;
-}
-
-.welcome-section {
-  margin: 10px 0 32px;
-  text-align: center;
-}
-
-.card-desc {
-  margin: 0;
-  font-size: 0.9rem;
-  color: $text-dark;
-  line-height: 1.5;
-}
-
 .form {
-  display: flex;
-  flex-direction: column;
-  gap: 22px; /* 紧凑型 Gap */
+  gap: 22px;
 }
-
 .field {
-  display: flex;
-  flex-direction: column;
   gap: 6px;
 }
-
-.label {
-  font-size: 0.8rem;
-  color: #64748b;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
 .input-line {
-  width: 100%;
-  border: none;
-  border-bottom: 2px solid #e2e8f0;
   padding: 8px 0;
   font-size: 1.05rem;
-  color: $bg-dark;
-  background: transparent;
-  outline: none;
-  transition: all 0.3s;
 }
-
-.input-line:focus {
-  border-bottom-color: $primary;
-}
-
 .actions {
   margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
 }
-
 .btn-primary {
-  width: 100%;
-  border: none;
-  cursor: pointer;
   padding: 14px;
   border-radius: 12px;
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: #fff;
-  background: linear-gradient(135deg, $primary-light 0%, $primary 100%);
-  box-shadow: 0 10px 20px -5px rgba(2, 132, 199, 0.4);
-  transition: all 0.3s ease;
-  
-  &:hover:not(:disabled) {
-    transform: translateY(-2px);
-    box-shadow: 0 15px 25px -5px rgba(2, 132, 199, 0.5);
-  }
-  
-  &:disabled {
-    opacity: 0.6;
-    background: #94a3b8;
-    box-shadow: none;
-  }
 }
-
 .foot {
   text-align: center;
   font-size: 0.9rem;

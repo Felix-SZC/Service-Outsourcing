@@ -5,6 +5,13 @@
       <div class="toolbar">
         <h2>离线智能分析</h2>
         <div class="actions">
+          <div v-if="activeItem" class="filter-bar" style="margin-right: 15px;">
+            <span style="font-size: 14px; font-weight: 600; margin-right: 8px; color: #334155;">显示类别：</span>
+            <el-select v-model="filterClasses" multiple placeholder="全部类别" clearable style="width: 250px;" size="small">
+              <el-option v-for="cat in categoriesList" :key="cat" :label="cat" :value="cat" />
+            </el-select>
+          </div>
+
           <el-button v-if="demoMode.mode === 'preset'" type="success" :loading="presetLoading" @click="loadPreset">
             加载示例结果
           </el-button>
@@ -36,26 +43,32 @@
               <el-button size="small" text circle @click="fullscreenHalf('result')"><el-icon><FullScreen /></el-icon></el-button>
             </div>
             <div class="media-wrap">
-              <video
-                v-if="activeItem.type === 'video' && activeItem.artifacts?.annotated_video"
-                :src="activeItem.artifacts.annotated_video"
-                class="media"
-                controls
-              />
               <DetectionOverlay
-                v-else
+                :key="activeItem.name"
                 class="overlay-fill"
                 :url="activeItem.previewUrl"
                 :kind="activeItem.type"
                 :detections="detections"
+                :displayClasses="filterClasses"
+                :frames="activeItem.frames || []"
               />
             </div>
           </div>
         </div>
         <el-empty v-else description="请上传文件后开始检测，或使用下方「加载示例结果」体验叠加效果" />
         <el-dialog v-model="previewVisible" :title="previewTitle" width="85%" top="5vh" append-to-body>
+          <DetectionOverlay
+            v-if="previewUseOverlay"
+            :key="previewUrl"
+            :url="previewUrl"
+            :kind="previewKind"
+            :detections="detections"
+            :displayClasses="filterClasses"
+            :frames="activeItem?.frames || []"
+            class="preview-overlay"
+          />
           <video
-            v-if="previewKind === 'video'"
+            v-else-if="previewKind === 'video'"
             :src="previewUrl"
             class="preview-media"
             controls
@@ -63,13 +76,6 @@
             muted
             loop
             playsinline
-          />
-          <DetectionOverlay
-            v-else-if="previewUseOverlay"
-            :url="previewUrl"
-            kind="image"
-            :detections="detections"
-            class="preview-overlay"
           />
           <img v-else :src="previewUrl" class="preview-media" alt="" />
         </el-dialog>
@@ -144,31 +150,24 @@ import { ElMessage } from 'element-plus'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import DetectionOverlay from '@/components/offline/DetectionOverlay.vue'
 import { useDemoModeStore } from '@/stores/demoMode'
+import { useTaskStore } from '@/stores/tasks'
 import {
+  CATEGORIES,
   generateDetections,
   countByCategory,
   getPresetOfflineResult,
 } from '@/utils/mockData'
 import request from '@/utils/request'
-import { useHistoryStore } from '@/stores/history'
 
 const demoMode = useDemoModeStore()
-const history = useHistoryStore()
-
-function recordOfflineHistory(fileName, isVideo, targetCount) {
-  history.addRecord({
-    fileName,
-    fileType: isVideo ? 'video' : 'image',
-    targetCount,
-    status: '已识别',
-    source: '离线分析',
-  })
-}
+const taskStore = useTaskStore()
+const categoriesList = ref(['person', 'bicycle', 'car', 'freight_vehicle', 'tricycle', 'bus', 'motor'])
 
 const fileError = ref('')
 const queue = ref([])
 const activeIndex = ref(-1)
 const detections = ref([])
+const filterClasses = ref([])
 const categoryCount = ref({})
 const resultTimestamp = ref('')
 const resultInferenceMs = ref(0)
@@ -296,6 +295,7 @@ async function runQueue() {
       item.categoryCount = result.categoryCount
       item.savedPath = result.savedPath || ''
       item.artifacts = result.artifacts || {}
+      item.frames = result.frames || []
       item.timestamp = result.timestamp || new Date().toISOString()
       item.inferenceMs = result.inferenceMs || 0
       item.targets = result.detections.length
@@ -305,12 +305,21 @@ async function runQueue() {
       resultTimestamp.value = item.timestamp
       resultInferenceMs.value = item.inferenceMs
       resultSourceFile.value = item.name
-      recordOfflineHistory(item.name, item.type === 'video', item.targets)
-    } catch (e) {
+      taskStore.addTask({
+        type: '离线分析',
+        fileName: item.name,
+        fileType: item.type,
+        categoryCount: item.categoryCount,
+        detections: item.detections,
+        originalImage: result.uploadUrl, // 使用后端返回的永久URL
+        processedImage: item.artifacts?.annotated_image || item.artifacts?.annotated_video || '',
+        frames: item.frames || []
+      });
+    }     catch (e) {
       console.error(e)
       item.status = '失败'
       item.targets = 0
-      ElMessage.error(`${item.name} 处理失败，已跳过`)
+      ElMessage.error(`${item.name} 处理失败: ${e.message || String(e)}`)
     }
   }
   progress.value = 100
@@ -334,6 +343,8 @@ async function runRealItem(item) {
     timestamp: res.timestamp || new Date().toISOString(),
     inferenceMs: Number(res.inference_ms || 0),
     artifacts: res.artifacts || {},
+    frames: res.frames || [],
+    uploadUrl: res.saved_name ? `/api/uploads/${res.saved_name}` : '' 
   }
 }
 
@@ -467,15 +478,9 @@ function openPreview(which) {
     previewUseOverlay.value = false
   } else {
     previewTitle.value = '检测结果 - 放大预览'
-    if (activeItem.value.type === 'video' && activeItem.value.artifacts?.annotated_video) {
-      previewUrl.value = activeItem.value.artifacts.annotated_video
-      previewKind.value = 'video'
-      previewUseOverlay.value = false
-    } else {
-      previewUrl.value = activeItem.value.previewUrl
-      previewKind.value = 'image'
-      previewUseOverlay.value = true
-    }
+    previewUrl.value = activeItem.value.previewUrl
+    previewKind.value = activeItem.value.type === 'video' ? 'video' : 'image'
+    previewUseOverlay.value = true
   }
   previewVisible.value = true
 }

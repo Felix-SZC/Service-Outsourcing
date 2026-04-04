@@ -57,6 +57,14 @@
           <el-col :xs="24" :lg="12">
             <el-card class="side-card" shadow="never">
               <template #header>控制面板</template>
+              
+              <div class="filter-bar" style="margin-bottom: 15px; display: flex; align-items: center;">
+                <span style="font-size: 14px; font-weight: 600; margin-right: 12px; color: #334155;">指定显示类别：</span>
+                <el-select v-model="filterClasses" multiple placeholder="全部类别" clearable style="width: 100%;">
+                  <el-option v-for="cat in categoriesList" :key="cat" :label="cat" :value="cat" />
+                </el-select>
+              </div>
+
               <ControlBar
                 v-model:threshold="threshold"
                 v-model:source="source"
@@ -85,14 +93,18 @@ import AppHeader from '@/components/layout/AppHeader.vue'
 import StreamPanel from '@/components/realtime/StreamPanel.vue'
 import StatusBoard from '@/components/realtime/StatusBoard.vue'
 import ControlBar from '@/components/realtime/ControlBar.vue'
-import { sampleSystemStatus } from '@/utils/mockData'
+import { useTaskStore } from '@/stores/tasks'
+import { CATEGORIES, sampleSystemStatus } from '@/utils/mockData'
 import request from '@/utils/request'
 
+const taskStore = useTaskStore()
 const running = ref(false)
 const recording = ref(false)
 const threshold = ref(0.7)
 const source = ref('demo.mp4')
 const detectEvery = ref(5)
+const filterClasses = ref([])
+const categoriesList = ref(['person', 'bicycle', 'car', 'freight_vehicle', 'tricycle', 'bus', 'motor'])
 const status = ref({ cpu: 38, mem: 52, temp: 46, fps: 24 })
 const rawVideoSrc = ref('/demo.mp4')
 const resultVideoSrc = ref('/demo.mp4')
@@ -165,6 +177,7 @@ async function startRealtime() {
     fd.append('file', selectedFile.value)
     fd.append('threshold', String(threshold.value))
     fd.append('detect_every', String(detectEvery.value))
+    fd.append('draw_classes', JSON.stringify(filterClasses.value))
     res = await request.post('/realtime/start', fd, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
@@ -173,6 +186,7 @@ async function startRealtime() {
       source: source.value,
       threshold: threshold.value,
       detect_every: detectEvery.value,
+      draw_classes: filterClasses.value,
     })
   }
   backendReady.value = true
@@ -193,6 +207,7 @@ async function stopRealtime() {
   stopPolling()
   stopFramePolling()
   ElMessage.info({ message: '检测已停止', duration: 1000 })
+  taskStore.addTask({ type: '实时监控' })
 }
 
 async function toggle() {
@@ -221,6 +236,7 @@ async function toggle() {
     stopMockTimers()
     stopFramePolling()
     ElMessage.info({ message: '检测已停止', duration: 1000 })
+    taskStore.addTask({ type: '实时监控' })
   }
 }
 
@@ -277,18 +293,19 @@ async function pushRealtimeConfig() {
     await request.post('/realtime/config', {
       threshold: threshold.value,
       detect_every: detectEvery.value,
+      draw_classes: filterClasses.value,
     })
   } catch (e) {
     console.error(e)
   }
 }
 
-watch([threshold, detectEvery], () => {
+watch([threshold, detectEvery, filterClasses], () => {
   clearTimeout(configTimer)
   configTimer = setTimeout(() => {
     pushRealtimeConfig()
   }, 220)
-})
+}, { deep: true })
 
 </script>
 

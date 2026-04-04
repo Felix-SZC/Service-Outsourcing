@@ -51,7 +51,7 @@ SAVE_FRAME_EXPORT = os.getenv("SAVE_FRAME_EXPORT", "1") == "1"
 PUBLIC_DIR = str((_SERVER_ROOT.parent / "public").resolve())
 REALTIME_JPEG_QUALITY = max(60, min(100, int(os.getenv("REALTIME_JPEG_QUALITY", "90"))))
 
-CATEGORIES = ["行人", "车辆", "建筑物", "动物", "其他"]
+CATEGORIES = ['person', 'bicycle', 'car', 'freight_vehicle', 'tricycle', 'bus', 'motor']
 MODEL = None
 MODEL_ERROR = ""
 REALTIME_STATE = {
@@ -64,6 +64,7 @@ REALTIME_STATE = {
     "temp": 45,
     "threshold": 0.7,
     "detect_every": DETECT_EVERY,
+    "draw_classes": [],
     "last_error": "",
     "last_update": "",
     "logs": [],
@@ -112,13 +113,21 @@ def mock_detections(n=12):
     return out
 
 
-def count_by_category(dets):
-    m = {c: 0 for c in CATEGORIES}
+def count_by_category(dets, names_map=None):
+    m = {}
+    
+    # 如果有names_map，优先使用其key作为完整类别列表
+    if names_map and isinstance(names_map, dict):
+        # 初始化存在的类别为0
+        # for cat_name in names_map.values():
+        #     m[cat_name] = 0
+        pass
+
     for d in dets:
         lab = d.get("label")
-        if lab not in m:
-            m[lab] = 0
-        m[lab] += 1
+        if lab is not None:
+            m[lab] = m.get(lab, 0) + 1
+            
     return m
 
 
@@ -151,7 +160,7 @@ def _run_real_infer(file_path):
     names = r0.names or {}
     dets = []
     if boxes is None:
-        return dets
+        return dets, {}
 
     xywhn = boxes.xywhn.cpu().tolist()
     cls_ids = boxes.cls.cpu().tolist()
@@ -167,7 +176,7 @@ def _run_real_infer(file_path):
                 "box": [round(float(x - w / 2), 4), round(float(y - h / 2), 4), round(float(w), 4), round(float(h), 4)],
             }
         )
-    return dets
+    return dets, names
 
 
 def _make_annotated_image_artifact(file_path, dets):
@@ -216,9 +225,19 @@ def _result_to_detections(r0):
     return dets
 
 
-def _draw_boxes(frame, dets):
+def _draw_boxes(frame, dets, draw_classes=None):
     h, w = frame.shape[:2]
+    # 如果指定了过滤类别，先做清理
+    filter_set = set()
+    if draw_classes and isinstance(draw_classes, list) and len(draw_classes) > 0:
+        filter_set = {str(c).strip().lower() for c in draw_classes}
+    
     for d in dets:
+        label = str(d.get("label", "")).strip()
+        if filter_set:
+            if label.lower() not in filter_set:
+                continue
+        
         x, y, bw, bh = d["box"]
         x1 = max(0, int(x * w))
         y1 = max(0, int(y * h))
@@ -252,12 +271,16 @@ def _create_video_writer(path, fps, size):
 def _run_video_fast_infer(file_path):
     model = _load_model_once()
     if model is None:
-        return None, {}
+        return None, {}, {}
 
     cap = cv2.VideoCapture(file_path)
     if not cap.isOpened():
         MODEL_ERROR = "无法打开视频文件"
-        return None, {}
+        return None, {}, {}
+
+    # 获取一次 names_map
+    names_map = model.names if hasattr(model, 'names') else {}
+
 
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
 
@@ -285,7 +308,7 @@ def _run_video_fast_infer(file_path):
             writer, writer_codec = _create_video_writer(out_video, fps, (w, h))
             if writer is None:
                 # 无可用编码时，返回空并触发上层 mock/兜底
-                return None, {}
+                return None, {}, names_map
         if frame_idx % DETECT_EVERY == 0 or not last_dets:
             rs = model.predict(source=frame, verbose=False, conf=0.25, iou=0.5)
             last_dets = _result_to_detections(rs[0]) if rs else []
@@ -345,7 +368,7 @@ def _run_video_fast_infer(file_path):
                 "id": str(uuid.uuid4()),
                 "label": k,
                 "confidence": 0.99,
-                "box": [0.1, 0.1, 0.2, 0.2],
+                "box": [0, 0, 0, 0], # 视频汇总数据不绘制固定框，仅用于统计显示
             }
         )
 
@@ -356,7 +379,7 @@ def _run_video_fast_infer(file_path):
         "run_id": run_id,
         "video_codec": writer_codec,
     }
-    return dets, artifacts
+    return dets, artifacts, names_map, frame_records
 
 
 def _push_realtime_log(level, message):
@@ -466,6 +489,7 @@ def _realtime_worker(source):
         with REALTIME_LOCK:
             cur_threshold = float(REALTIME_STATE.get("threshold", 0.75))
             cur_detect_every = max(1, int(REALTIME_STATE.get("detect_every", DETECT_EVERY)))
+            cur_draw_classes = REALTIME_STATE.get("draw_classes", [])
         if frame_idx % cur_detect_every == 0 or not last_dets:
             rs = model.predict(source=frame, verbose=False, conf=cur_threshold, iou=0.5)
             last_dets = _result_to_detections(rs[0]) if rs else []
@@ -475,7 +499,8 @@ def _realtime_worker(source):
         if ok_raw:
             with REALTIME_LOCK:
                 REALTIME_RAW_FRAME_BYTES = enc_raw.tobytes()
-        annotated = _draw_boxes(frame.copy(), last_dets)
+        annotated = _draw_boxes(frame.copy(), last_dets, cur_draw_classes)
+        # print(f"[DEBUG] _realtime_worker: cur_draw_classes={cur_draw_classes}, dets count={len(last_dets)}")
         if writer is not None:
             writer.write(annotated)
         ok_enc, enc = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), REALTIME_JPEG_QUALITY])
@@ -565,6 +590,17 @@ def realtime_start():
     source_raw = payload.get("source", "demo.mp4")
     threshold = float(payload.get("threshold", request.form.get("threshold", 0.7)))
     detect_every = max(1, int(payload.get("detect_every", request.form.get("detect_every", DETECT_EVERY))))
+    
+    draw_classes = payload.get("draw_classes")
+    if draw_classes is None:
+        draw_classes_str = request.form.get("draw_classes")
+        if draw_classes_str:
+            try:
+                draw_classes = json.loads(draw_classes_str)
+            except Exception:
+                draw_classes = []
+        else:
+            draw_classes = []
     uploaded_name = ""
     if file_obj and file_obj.filename:
         ext = os.path.splitext(file_obj.filename)[1].lower()
@@ -583,6 +619,8 @@ def realtime_start():
         REALTIME_STATE["source"] = source
         REALTIME_STATE["threshold"] = threshold
         REALTIME_STATE["detect_every"] = detect_every
+        # 确保是列表且去除可能的空格
+        REALTIME_STATE["draw_classes"] = [str(c).strip() for c in draw_classes] if isinstance(draw_classes, list) else []
         REALTIME_STATE["last_error"] = ""
         REALTIME_STATE["logs"] = []
         REALTIME_STATE["result_url"] = f"/api/realtime/frame.jpg?t={int(time.time())}"
@@ -624,12 +662,17 @@ def realtime_config():
     payload = request.get_json(silent=True) or {}
     threshold = payload.get("threshold", None)
     detect_every = payload.get("detect_every", None)
+    draw_classes = payload.get("draw_classes", None)
 
     with REALTIME_LOCK:
         if threshold is not None:
             REALTIME_STATE["threshold"] = float(threshold)
         if detect_every is not None:
             REALTIME_STATE["detect_every"] = max(1, int(detect_every))
+        if draw_classes is not None:
+            # 确保是列表且去除可能的空格
+            REALTIME_STATE["draw_classes"] = [str(c).strip() for c in draw_classes] if isinstance(draw_classes, list) else []
+            print(f"[REALTIME CONFIG] draw_classes updated to: {REALTIME_STATE['draw_classes']}")
         state = dict(REALTIME_STATE)
         state["logs"] = list(REALTIME_STATE.get("logs", []))
     return jsonify({"ok": True, "state": state})
@@ -730,10 +773,12 @@ def detect():
 
     dets = None
     artifacts = {}
+    names_map = {} # 存储模型名称映射
+    frame_records = []
     if ext in {".mp4", ".mov", ".avi", ".mkv"}:
-        dets, artifacts = _run_video_fast_infer(save_path)
+        dets, artifacts, names_map, frame_records = _run_video_fast_infer(save_path)
     else:
-        dets = _run_real_infer(save_path)
+        dets, names_map = _run_real_infer(save_path)
         if dets is not None:
             artifacts = _make_annotated_image_artifact(save_path, dets)
     used_mock = False
@@ -742,7 +787,11 @@ def detect():
         used_mock = True
     if ext not in {".mp4", ".mov", ".avi", ".mkv"} and not artifacts.get("annotated_image"):
         artifacts = _make_annotated_image_artifact(save_path, dets)
-    cat = count_by_category(dets)
+    
+    # 模拟模式下的画框
+    if used_mock and not artifacts.get("annotated_image") and ext not in {".mp4", ".mov", ".avi", ".mkv"}:
+        artifacts = _make_annotated_image_artifact(save_path, dets)
+    cat = count_by_category(dets, names_map)
     inference_ms = int((time.perf_counter() - started) * 1000)
     timestamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
@@ -750,7 +799,9 @@ def detect():
         {
             "ok": True,
             "saved_path": save_path,
+            "saved_name": safe_name, # 新增返回安全文件名
             "detections": dets,
+            "frames": frame_records if ext in {".mp4", ".mov", ".avi", ".mkv"} else [],
             "categoryCount": cat,
             "timestamp": timestamp,
             "inference_ms": inference_ms,

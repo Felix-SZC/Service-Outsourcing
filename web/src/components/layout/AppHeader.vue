@@ -1,11 +1,11 @@
 <template>
   <header class="app-header">
-    <div class="brand" @click="$router.push('/')">
+    <div class="brand" @click="$router.push('/dashboard')">
       <span class="dot" />
       <span>凌云智感</span>
     </div>
     <nav class="nav">
-      <router-link to="/">主页面</router-link>
+      <router-link to="/dashboard">主页面</router-link>
       <router-link to="/about-us">关于我们</router-link>
       <router-link to="/about-model">关于模型</router-link>
       <router-link to="/usage">使用方法</router-link>
@@ -29,7 +29,7 @@ const user = useUserStore()
 
 function logout() {
   user.logout()
-  router.push({ name: 'Login' })
+  router.push({ name: 'Welcome' })
 }
 </script>
 
