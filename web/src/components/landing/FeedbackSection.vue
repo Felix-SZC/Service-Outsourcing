@@ -8,12 +8,24 @@
       <p class="intro">
         我们非常重视用户的反馈意见。如果您有任何关于系统使用体验的建议或意见，欢迎与我们联系。我们将不断改进，以提供更好的服务。
       </p>
+      
+      <el-input
+        v-model="contactInfo"
+        placeholder="您的联系方式（邮箱/手机号，选填）"
+        class="contact-input"
+        clearable
+      >
+        <template #prefix>
+          <el-icon><Message /></el-icon>
+        </template>
+      </el-input>
+
       <el-input
         v-model="text"
         type="textarea"
         :rows="6"
         placeholder="请在此处输入更多文字..."
-        class="textarea"
+        class="textarea mt-3"
       />
       <div class="actions">
         <el-button type="primary" size="large" round :loading="loading" @click="submit">
@@ -28,9 +40,15 @@
 <script setup>
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ChatDotRound, Upload } from '@element-plus/icons-vue'
+import { ChatDotRound, Upload, Message } from '@element-plus/icons-vue'
+import { useFeedbackStore } from '@/stores/feedback'
+import { useUserStore } from '@/stores/user'
+
+const feedbackStore = useFeedbackStore()
+const userStore = useUserStore()
 
 const text = ref('')
+const contactInfo = ref('')
 const loading = ref(false)
 
 async function submit() {
@@ -40,8 +58,17 @@ async function submit() {
   }
   loading.value = true
   await new Promise((r) => setTimeout(r, 500))
+  
+  // 提交到 store
+  feedbackStore.addFeedback({
+    content: text.value.trim(),
+    contactInfo: contactInfo.value.trim(),
+    // 不再传递 user 信息，强制匿名
+  })
+
   ElMessage.success('感谢您的反馈，我们已收到。')
   text.value = ''
+  contactInfo.value = ''
   loading.value = false
 }
 </script>
@@ -80,6 +107,20 @@ h2 {
   line-height: 1.75;
   color: #94a3b8;
   text-align: center;
+}
+.contact-input {
+  margin-bottom: 12px;
+  :deep(.el-input__wrapper) {
+    border-radius: 8px;
+    padding-left: 12px;
+    box-shadow: 0 0 0 1px #cbd5e1 inset;
+    &:focus-within {
+      box-shadow: 0 0 0 1px #0284c7 inset;
+    }
+  }
+}
+.mt-3 {
+  margin-top: 12px;
 }
 .textarea {
   :deep(.el-textarea__inner) {

@@ -54,6 +54,12 @@ const routes = [
         component: () => import('@/views/admin/AdminTasks.vue'),
         meta: { title: '数据处理' },
       },
+      {
+        path: 'feedback',
+        name: 'AdminFeedback',
+        component: () => import('@/views/admin/AdminFeedback.vue'),
+        meta: { title: '反馈管理' },
+      },
     ],
   },
   {

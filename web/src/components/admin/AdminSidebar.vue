@@ -19,6 +19,10 @@
         <el-icon><Cpu /></el-icon>
         <span>数据处理</span>
       </el-menu-item>
+      <el-menu-item index="/admin/feedback">
+        <el-icon><ChatDotRound /></el-icon>
+        <span>反馈管理</span>
+      </el-menu-item>
     </el-menu>
     <div class="sidebar-footer">
       <el-button type="danger" plain @click="logout">
@@ -32,7 +36,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { User, Cpu, SwitchButton } from '@element-plus/icons-vue'
+import { User, Cpu, SwitchButton, ChatDotRound } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
