@@ -123,7 +123,6 @@
                   <el-tag :type="tagType(row.status)" size="small">{{ row.status }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="targets" label="检测数" width="80" align="center" />
               <el-table-column label="操作" width="100" align="center">
                 <template #default="{ row }">
                   <el-button size="small" type="primary" text :disabled="!row.detections?.length" @click.stop="exportRowResult(row)">
@@ -479,8 +478,8 @@ function openPreview(which) {
   } else {
     previewTitle.value = '检测结果 - 放大预览'
     previewUrl.value = activeItem.value.previewUrl
-    previewKind.value = activeItem.value.type === 'video' ? 'video' : 'image'
     previewUseOverlay.value = true
+    previewKind.value = activeItem.value.type === 'video' ? 'video' : 'image'
   }
   previewVisible.value = true
 }

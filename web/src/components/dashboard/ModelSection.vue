@@ -3,38 +3,38 @@
     <template #header>
       <div class="section-title">
         <span class="line" />
-        模型技术 · YOLOv26
+        模型技术 · YOLOv26-MSEAF-P2
       </div>
     </template>
     <div class="arch-wrap">
-      <img src="/model.png" class="arch-img" alt="YOLOv26 模型结构图" />
+      <img src="/model.png" class="arch-img" alt="YOLOv26-MSEAF-P2 模型结构图" />
     </div>
     <ul class="points">
-      <li>多尺度特征融合，提升极小目标召回</li>
-      <li>轻量化设计，便于机载边缘推理</li>
-      <li>与业务告警联动，支持阈值与录制策略</li>
+      <li>MSEAF 模块：多尺度边缘感知融合，保留微弱轮廓信息</li>
+      <li>四尺度检测头：引入 P2 层，大幅提升微小目标检出率</li>
+      <li>切片滑窗推理：打破固定尺寸物理瓶颈，突破极小像素目标召回极限</li>
     </ul>
     <el-row :gutter="12" class="metrics">
       <el-col :span="8">
         <div class="metric">
           <div class="v">mAP@0.5</div>
-          <div class="n">0.72*</div>
+          <div class="n">0.60*</div>
         </div>
       </el-col>
       <el-col :span="8">
         <div class="metric">
-          <div class="v">推理延迟</div>
-          <div class="n">&lt; 25ms*</div>
+          <div class="v">核心优化器</div>
+          <div class="n">MuSGD</div>
         </div>
       </el-col>
       <el-col :span="8">
         <div class="metric">
-          <div class="v">参数量</div>
-          <div class="n">轻量档</div>
+          <div class="v">模型规模</div>
+          <div class="n">Small</div>
         </div>
       </el-col>
     </el-row>
-    <p class="hint">* 演示用指标，非官方评测结果；训练数据含合成与公开航拍子集。</p>
+    <p class="hint">* 基于 1280 高分辨率及切片滑窗机制测试所得。</p>
   </el-card>
 </template>
 

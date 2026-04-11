@@ -11,7 +11,18 @@ export const useTaskStore = defineStore('tasks', () => {
 
   // --- Actions ---
   function persistTasks() {
-    localStorage.setItem(ALL_TASKS_KEY, JSON.stringify(tasks.value))
+    try {
+      localStorage.setItem(ALL_TASKS_KEY, JSON.stringify(tasks.value))
+    } catch (e) {
+      if (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED') {
+        console.warn('LocalStorage quota exceeded. Truncating tasks...')
+        // 如果满了，删掉最后 5 条旧记录再试一次
+        if (tasks.value.length > 5) {
+          tasks.value.splice(-5)
+          persistTasks()
+        }
+      }
+    }
   }
 
   function addTask(taskData) {

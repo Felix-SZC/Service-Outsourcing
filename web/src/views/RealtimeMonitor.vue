@@ -70,9 +70,7 @@
                 v-model:source="source"
                 v-model:detect-every="detectEvery"
                 :running="running"
-                :recording="recording"
                 @toggle="toggle"
-                @record="toggleRec"
                 @select-file="onSelectFile"
               />
               <p class="hint">
@@ -99,10 +97,9 @@ import request from '@/utils/request'
 
 const taskStore = useTaskStore()
 const running = ref(false)
-const recording = ref(false)
 const threshold = ref(0.7)
 const source = ref('demo.mp4')
-const detectEvery = ref(5)
+const detectEvery = ref(2)
 const filterClasses = ref([])
 const categoriesList = ref(['person', 'bicycle', 'car', 'freight_vehicle', 'tricycle', 'bus', 'motor'])
 const status = ref({ cpu: 38, mem: 52, temp: 46, fps: 24 })
@@ -153,7 +150,7 @@ async function pollRealtimeStatus() {
       fps: Number(s.fps || 0),
     }
     if (!resultVideoSrc.value) {
-      resultVideoSrc.value = withTs(s.result_url, '/api/realtime/frame.jpg')
+      resultVideoSrc.value = withTs(s.result_url, '/api/realtime/result.webm')
     }
     running.value = Boolean(s.running)
     if (!s.running) {
@@ -275,11 +272,6 @@ function onBeforeUnload() {
 onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
 })
-
-function toggleRec() {
-  recording.value = !recording.value
-  ElMessage[recording.value ? 'success' : 'info'](recording.value ? '录制中' : '已停止录制')
-}
 
 function onSelectFile(file) {
   selectedFile.value = file

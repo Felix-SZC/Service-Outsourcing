@@ -44,9 +44,6 @@
         @change="onDetectEvery"
       />
     </div>
-    <el-button :type="recording ? 'warning' : 'default'" @click="$emit('record')">
-      {{ recording ? '停止录制' : '开始录制' }}
-    </el-button>
   </div>
 </template>
 
@@ -58,10 +55,9 @@ const props = defineProps({
   source: { type: String, default: 'demo.mp4' },
   detectEvery: { type: Number, default: 5 },
   running: { type: Boolean, default: false },
-  recording: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['toggle', 'record', 'update:threshold', 'update:source', 'update:detectEvery'])
+const emit = defineEmits(['toggle', 'update:threshold', 'update:source', 'update:detectEvery', 'select-file'])
 
 const threshold = ref(props.threshold)
 const source = ref(props.source)

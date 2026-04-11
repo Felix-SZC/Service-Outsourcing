@@ -8,28 +8,25 @@
         </template>
         <ol class="steps">
           <li>
-            <strong>演示模式</strong>：由项目代码预先配置为「真实模型处理」（需启动 Flask 后端）或「预输出演示模式」（纯前端模拟）。
+            <strong>工作模式选择</strong>：登录后可选择「离线智能分析」或「实时监控预警」，根据需求切换。
           </li>
           <li>
-            <strong>离线智能分析</strong>：支持上传单个或多个 JPG/PNG/MP4/MOV，逐个识别并写入历史记录；可切换查看单文件叠加结果并导出 JSON。
+            <strong>实时监控预警</strong>：支持本地视频文件、本地绝对路径或 RTSP 流输入。实时展示原始视频流与带有检测框的结果流，下方提供实时 FPS、CPU 等硬件状态。
           </li>
           <li>
-            <strong>实时监控预警</strong>：查看双流模拟画面、告警日志与 CPU/内存等仪表盘；可放入 <code>public/demo.mp4</code> 播放真实循环视频。
+            <strong>离线智能分析</strong>：支持上传单个或多个 JPG/PNG/MP4/MOV，逐帧或逐图检测。支持指定显示类别筛选，点击行可放大查看对比效果，并支持导出包含检测框的视频、图片或 JSON 记录。
           </li>
           <li>
-            <strong>历史记录</strong>：在顶部导航进入，查看已上传文件的识别记录；新产生的上传会追加到列表顶部。
-          </li>
-          <li>
-            <strong>管理员</strong>：使用「管理员登录」后，顶部会出现「登录统计」，可查看系统内用户登录情况（演示数据）。
+            <strong>历史记录</strong>：在顶部导航进入，查看当前账号上传文件的识别记录与分类统计，支持随时回溯查看。
           </li>
         </ol>
 
         <el-divider />
-        <h3 class="sub-title">系统测试指标（示例）</h3>
+        <h3 class="sub-title">系统测试指标</h3>
         <ul class="metrics">
-          <li><strong>精度</strong>：可展示 mAP50 / mAP50-95、Recall、Precision（替换为你的实测值）。</li>
-          <li><strong>速度</strong>：记录单文件推理耗时与批量平均耗时（毫秒级），后端接口返回 `inference_ms`。</li>
-          <li><strong>鲁棒性</strong>：建议展示遮挡/小目标/低光等场景样例，并附误检漏检说明。</li>
+          <li><strong>模型精度</strong>：经过数据增强与结构优化，基于 1280 分辨率与切片滑窗推理，测试集 mAP@0.5 达 0.60。</li>
+          <li><strong>边缘计算</strong>：适配地瓜机器人（D-Robot）RDK X5 开发板，利用 BPU 实现 INT8 量化硬件加速推理。</li>
+          <li><strong>极端场景鲁棒性</strong>：集成多尺度边缘感知融合（MSEAF），针对高空极小目标、高速运动模糊、低能见度气候有针对性增强。</li>
         </ul>
       </el-card>
     </main>
