@@ -8,11 +8,6 @@
         <el-table :data="userTasks" stripe style="width: 100%" empty-text="您还没有任何任务记录">
           <el-table-column prop="id" label="任务ID" width="100" />
           <el-table-column prop="submitTime" label="提交时间" min-width="170" />
-          <el-table-column prop="type" label="任务类型" width="100">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.type === '离线分析' ? 'primary' : 'success'">{{ row.type }}</el-tag>
-            </template>
-          </el-table-column>
           <el-table-column prop="fileName" label="文件名" min-width="160" show-overflow-tooltip />
           <el-table-column label="检测详情" min-width="200">
             <template #default="scope">
@@ -51,8 +46,10 @@
           <div class="image-comparison">
             <div class="image-container">
               <h4>原始数据</h4>
-              <video v-if="selectedTask.fileType === 'video'" :src="selectedTask.originalImage" class="media-preview" controls></video>
-              <img v-else :src="selectedTask.originalImage" class="media-preview" />
+              <div class="media-wrap">
+                <video v-if="selectedTask.fileType === 'video'" :src="selectedTask.originalImage" class="media-preview" controls></video>
+                <img v-else :src="selectedTask.originalImage" class="media-preview" />
+              </div>
             </div>
             <div class="image-container">
               <h4>检测结果</h4>
@@ -100,7 +97,7 @@ const currentUser = computed(() => userStore.profile?.username)
 
 const userTasks = computed(() => {
   if (!currentUser.value) return []
-  return taskStore.tasks.filter(task => task.user === currentUser.value)
+  return taskStore.tasks.filter(task => task.user === currentUser.value && task.type === '离线分析')
 })
 
 const dialogVisible = ref(false)
@@ -180,6 +177,8 @@ const categoryStats = computed(() => {
     padding: 12px;
     border-radius: 8px;
     background: #f8fafc;
+    display: flex;
+    flex-direction: column;
     h4 {
       text-align: center;
       margin-top: 0;
@@ -187,25 +186,29 @@ const categoryStats = computed(() => {
       color: #0f172a;
     }
   }
+  .media-wrap,
+  .overlay-wrap {
+    width: 100%;
+    height: min(55vh, 560px);
+    border-radius: 6px;
+    overflow: hidden;
+    background: #f1f5f9;
+  }
   .media-preview {
     width: 100%;
-    max-height: 55vh;
+    height: 100%;
     object-fit: contain;
     display: block;
     background: #e2e8f0;
-    border-radius: 4px;
   }
   .overlay-wrap {
     position: relative;
-    width: 100%;
-    min-height: 250px;
     display: flex;
     justify-content: center;
-    background: #f1f5f9;
   }
   .overlay-fill {
     width: 100%;
-    max-height: 55vh;
+    height: 100%;
   }
   .table-container {
     display: flex;

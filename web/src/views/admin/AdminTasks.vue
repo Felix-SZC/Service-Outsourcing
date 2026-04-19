@@ -67,8 +67,10 @@
         <div class="image-comparison">
           <div class="image-container">
             <h4>原始数据</h4>
-            <video v-if="selectedTask.fileType === 'video'" :src="selectedTask.originalImage" class="media-preview" controls></video>
-            <img v-else :src="selectedTask.originalImage" class="media-preview" alt="Original Data" />
+            <div class="media-wrap">
+              <video v-if="selectedTask.fileType === 'video'" :src="selectedTask.originalImage" class="media-preview" controls></video>
+              <img v-else :src="selectedTask.originalImage" class="media-preview" alt="Original Data" />
+            </div>
           </div>
           <div class="image-container">
             <h4>处理结果</h4>
@@ -164,6 +166,8 @@ const handleViewDetails = (task) => {
       padding: 12px;
       border-radius: 8px;
       background: #f8fafc;
+      display: flex;
+      flex-direction: column;
       h4 {
         margin-top: 0;
         margin-bottom: 12px;
@@ -172,25 +176,29 @@ const handleViewDetails = (task) => {
       }
     }
   }
+  .media-wrap,
+  .overlay-wrap {
+    width: 100%;
+    height: min(55vh, 560px);
+    border-radius: 6px;
+    overflow: hidden;
+    background: #f1f5f9;
+  }
   .media-preview {
     width: 100%;
-    max-height: 55vh;
+    height: 100%;
     object-fit: contain;
     display: block;
     background: #e2e8f0;
-    border-radius: 4px;
   }
   .overlay-wrap {
     position: relative;
-    width: 100%;
-    min-height: 250px;
     display: flex;
     justify-content: center;
-    background: #f1f5f9;
   }
   .overlay-fill {
     width: 100%;
-    max-height: 55vh;
+    height: 100%;
   }
 }
 </style>

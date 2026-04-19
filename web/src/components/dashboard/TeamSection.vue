@@ -18,7 +18,7 @@
       </div>
       <div class="team-row">
         <div class="team-label">成员分工</div>
-        <div class="team-value">采用“双导师+项目负责制”。成员涵盖项目负责、算法开发、嵌入式部署、全栈开发及产品统筹，形成技术与管理的双向赋能闭环。</div>
+        <div class="team-value">采用“导师指引+项目负责制”。成员涵盖项目负责、算法开发、嵌入式部署、全栈开发及产品统筹，形成技术与管理的双向赋能闭环。</div>
       </div>
       <div class="team-row">
         <div class="team-label">项目背景</div>

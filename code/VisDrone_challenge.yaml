@@ -1,0 +1,12 @@
+# VisDrone challenge submission config
+path: ./datasets/datasets/
+test: VisDrone2019-DET-test-challenge/images
+nc: 7
+names:
+  0: person
+  1: bicycle
+  2: car
+  3: freight_vehicle
+  4: tricycle
+  5: bus
+  6: motor

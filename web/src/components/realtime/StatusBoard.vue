@@ -3,12 +3,12 @@
     <div ref="cpuRef" class="gauge" />
     <div class="nums">
       <div class="cell">
-        <div class="k">FPS</div>
-        <div class="v">{{ status.fps }}</div>
+        <div class="k">原视频帧率</div>
+        <div class="v">{{ status.sourceFps || '--' }}</div>
       </div>
       <div class="cell">
-        <div class="k">设备温度</div>
-        <div class="v">{{ status.temp }}°C</div>
+        <div class="k">推理帧率</div>
+        <div class="v">{{ status.inferFps || status.fps || '--' }}</div>
       </div>
       <div class="cell wide">
         <div class="k">内存占用</div>
@@ -25,7 +25,7 @@ import * as echarts from 'echarts'
 const props = defineProps({
   status: {
     type: Object,
-    default: () => ({ cpu: 40, mem: 55, temp: 48, fps: 24 }),
+    default: () => ({ cpu: 40, mem: 55, temp: 48, fps: 24, sourceFps: 25, inferFps: 24 }),
   },
   compact: { type: Boolean, default: false },
 })

@@ -21,12 +21,12 @@
         <div class="ov-card">
           <div class="ov-k">运行状态</div>
           <div class="ov-v" :class="running ? 'ok' : 'idle'">{{ running ? '运行中' : '待机' }}</div>
-          <div class="ov-tip">FPS {{ status.fps }}</div>
+          <div class="ov-tip">源FPS {{ hasSource ? (status.sourceFps || '--') : '--' }} / 推理FPS {{ hasSource ? (status.inferFps || '--') : '--' }}</div>
         </div>
       </section>
 
       <section class="video-section" aria-label="双路视频">
-        <div class="dual">
+        <div v-if="hasSource" class="dual">
           <StreamPanel
             label="原始流"
             variant="raw"
@@ -44,6 +44,9 @@
             :rtsp-url="source"
           />
         </div>
+        <div v-else class="empty-video">
+          <el-empty description="等待用户上传视频源或填写 RTSP/本地视频路径后开始检测" />
+        </div>
       </section>
 
       <section class="side-section" aria-label="状态与控制">
@@ -51,7 +54,7 @@
           <el-col :xs="24" :lg="12">
             <el-card class="side-card" shadow="never">
               <template #header>系统状态</template>
-              <StatusBoard compact :status="status" />
+              <StatusBoard compact :status="statusForDisplay" />
             </el-card>
           </el-col>
           <el-col :xs="24" :lg="12">
@@ -85,29 +88,39 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import StreamPanel from '@/components/realtime/StreamPanel.vue'
 import StatusBoard from '@/components/realtime/StatusBoard.vue'
 import ControlBar from '@/components/realtime/ControlBar.vue'
 import { useTaskStore } from '@/stores/tasks'
-import { CATEGORIES, sampleSystemStatus } from '@/utils/mockData'
+import { CATEGORIES } from '@/utils/mockData'
 import request from '@/utils/request'
 
 const taskStore = useTaskStore()
 const running = ref(false)
-const threshold = ref(0.7)
-const source = ref('demo.mp4')
-const detectEvery = ref(2)
+const threshold = ref(0.3)
+const source = ref('')
+const detectEvery = ref(3)
 const filterClasses = ref([])
 const categoriesList = ref(['person', 'bicycle', 'car', 'freight_vehicle', 'tricycle', 'bus', 'motor'])
-const status = ref({ cpu: 38, mem: 52, temp: 46, fps: 24 })
-const rawVideoSrc = ref('/demo.mp4')
-const resultVideoSrc = ref('/demo.mp4')
+const status = ref({ cpu: 38, mem: 52, temp: 46, fps: 0, outputFps: 0, sourceFps: 0, inferFps: 0 })
+const rawVideoSrc = ref('')
+const resultVideoSrc = ref('')
 const selectedFile = ref(null)
+const hasSource = computed(() => Boolean(String(source.value || '').trim()))
+const statusForDisplay = computed(() => {
+  if (hasSource.value) return status.value
+  return {
+    ...status.value,
+    fps: 0,
+    outputFps: 0,
+    sourceFps: 0,
+    inferFps: 0,
+  }
+})
 
-let timer
 let pollTimer
 let configTimer
 const backendReady = ref(false)
@@ -117,26 +130,37 @@ function withTs(url, fallback) {
   return `${base}${base.includes('?') ? '&' : '?'}t=${Date.now()}`
 }
 
-function tick() {
-  status.value = sampleSystemStatus(status.value)
-}
-
-async function startMockMode(msg = '检测已开始') {
-  running.value = true
-  ElMessage.success(msg)
-  timer = setInterval(tick, 900)
-}
-
-function stopMockTimers() {
-  clearInterval(timer)
-}
-
 function stopPolling() {
   clearInterval(pollTimer)
 }
 
+let framePolling = false
+// 题目要求 >=25FPS：前端轮询目标默认 30FPS，并强制不低于 25FPS
+const FRAME_POLL_FPS = Math.max(25, Number(import.meta.env.VITE_REALTIME_POLL_FPS || 30))
+const FRAME_POLL_INTERVAL_MS = Math.max(1000 / FRAME_POLL_FPS, 1000 / 60)
+
+async function pollFramesLoop() {
+  framePolling = true
+  while (framePolling) {
+    const loopStart = performance.now()
+    try {
+      const res = await request.get('/realtime/sync_frames')
+      if (res.ok) {
+        if (res.raw) rawVideoSrc.value = res.raw
+        if (res.result) resultVideoSrc.value = res.result
+      }
+    } catch (e) {
+      // 忽略网络错误，继续轮询
+    }
+    // 动态补偿请求耗时，尽量贴近目标 FPS（默认 30）
+    const elapsed = performance.now() - loopStart
+    const waitMs = Math.max(0, FRAME_POLL_INTERVAL_MS - elapsed)
+    await new Promise(r => setTimeout(r, waitMs))
+  }
+}
+
 function stopFramePolling() {
-  // MJPEG 连续流，保留空函数兼容原调用
+  framePolling = false
 }
 
 async function pollRealtimeStatus() {
@@ -147,10 +171,13 @@ async function pollRealtimeStatus() {
       cpu: Number(s.cpu || 0),
       mem: Number(s.mem || 0),
       temp: Number(s.temp || 0),
-      fps: Number(s.fps || 0),
+      fps: Number(s.output_fps || s.fps || 0),
+      outputFps: Number(s.output_fps || s.fps || 0),
+      sourceFps: Number(s.source_fps || 0),
+      inferFps: Number(s.infer_fps || s.fps || 0),
     }
     if (!resultVideoSrc.value) {
-      resultVideoSrc.value = withTs(s.result_url, '/api/realtime/result.webm')
+      resultVideoSrc.value = withTs(s.result_url, '/api/realtime/result.mp4')
     }
     running.value = Boolean(s.running)
     if (!s.running) {
@@ -160,14 +187,16 @@ async function pollRealtimeStatus() {
   } catch (e) {
     stopPolling()
     stopFramePolling()
-    if (running.value) {
-      ElMessage.warning('状态同步失败，已使用本地预览')
-      startMockMode('检测已开始')
-    }
+    running.value = false
+    ElMessage.error('后端不可用，实时监测已停止')
   }
 }
 
 async function startRealtime() {
+  if (!selectedFile.value && !hasSource.value) {
+    ElMessage.warning('请先上传视频文件，或填写 RTSP/本地视频路径')
+    return
+  }
   let res
   if (selectedFile.value) {
     const fd = new FormData()
@@ -188,11 +217,11 @@ async function startRealtime() {
   }
   backendReady.value = true
   running.value = true
-  rawVideoSrc.value = withTs('/api/realtime/raw_stream.jpg', '/api/realtime/raw_stream.jpg')
-  resultVideoSrc.value = withTs('/api/realtime/frame_stream.jpg', '/api/realtime/frame_stream.jpg')
-  stopMockTimers()
   stopPolling()
   stopFramePolling()
+  // 同步优先：原始流与检测流都来自后端同一实时线程，避免时间轴漂移
+  // 采用 Base64 轮询方式，彻底解决 MJPEG 流在浏览器中的缓冲慢放问题
+  pollFramesLoop()
   pollTimer = setInterval(pollRealtimeStatus, 1200)
   await pollRealtimeStatus()
   ElMessage.success('实时检测已启动')
@@ -215,7 +244,8 @@ async function toggle() {
     } catch (e) {
       console.error(e)
       backendReady.value = false
-      startMockMode('后端暂不可用，使用本地预览')
+      running.value = false
+      ElMessage.error('后端不可用，无法启动实时监测')
       return
     }
   }
@@ -230,10 +260,8 @@ async function toggle() {
     }
   } else {
     running.value = false
-    stopMockTimers()
     stopFramePolling()
-    ElMessage.info({ message: '检测已停止', duration: 1000 })
-    taskStore.addTask({ type: '实时监控' })
+    ElMessage.error('后端不可用，无法执行本机回退')
   }
 }
 
@@ -245,13 +273,12 @@ async function initBackendStatus() {
     backendReady.value = false
   }
   if (!backendReady.value) {
-    rawVideoSrc.value = '/demo.mp4'
-    resultVideoSrc.value = '/demo.mp4'
+    rawVideoSrc.value = ''
+    resultVideoSrc.value = ''
   }
 }
 
 onUnmounted(() => {
-  stopMockTimers()
   stopPolling()
   stopFramePolling()
   clearTimeout(configTimer)
@@ -367,6 +394,12 @@ watch([threshold, detectEvery, filterClasses], () => {
 }
 .video-section {
   margin-bottom: 14px;
+}
+.empty-video {
+  border-radius: 12px;
+  border: 1px dashed rgba(14, 165, 233, 0.45);
+  background: rgba(240, 249, 255, 0.7);
+  padding: 18px 8px;
 }
 .dual {
   display: grid;

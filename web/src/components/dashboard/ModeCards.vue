@@ -6,13 +6,6 @@
         处理方式
       </div>
     </template>
-    <div v-if="demoMode.showModeHint" class="mode-switch">
-      <p class="tip">
-        当前模式：{{ demoMode.modeLabel }}。
-        <template v-if="demoMode.mode === 'real'">将上传至 Flask，由后端模拟推理流程（可对接真实权重）。</template>
-        <template v-else>使用前端预置检测数据与可视化，适合无 GPU 环境路演。</template>
-      </p>
-    </div>
     <el-row :gutter="20" class="cards">
       <el-col :xs="24" :md="12">
         <div class="card entry" @click="go('/offline')">
@@ -36,10 +29,8 @@
 
 <script setup>
 import { useRouter } from 'vue-router'
-import { useDemoModeStore } from '@/stores/demoMode'
 
 const router = useRouter()
-const demoMode = useDemoModeStore()
 
 function go(path) {
   router.push(path)
@@ -63,19 +54,6 @@ function go(path) {
   height: 18px;
   background: linear-gradient(180deg, #0ea5e9, #0284c7);
   border-radius: 2px;
-}
-.mode-switch {
-  margin-bottom: 20px;
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: rgba(224, 242, 254, 0.65);
-  border: 1px solid rgba(14, 165, 233, 0.35);
-}
-.tip {
-  margin: 0;
-  font-size: 0.85rem;
-  color: #334155;
-  line-height: 1.5;
 }
 .cards {
   margin-top: 4px;

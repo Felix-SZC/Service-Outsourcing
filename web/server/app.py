@@ -6,6 +6,7 @@
 import os
 import sys
 import json
+import argparse
 import random
 import uuid
 import time
@@ -18,6 +19,7 @@ import psutil
 import shutil
 import urllib.request
 import bz2
+from collections import deque
 
 # --- 视频编码环境自动补全 ---
 def _ensure_openh264():
@@ -43,6 +45,7 @@ from pathlib import Path
 from datetime import datetime, UTC
 
 import cv2
+import numpy as np
 from flask import Flask, jsonify, request, Response
 from flask_cors import CORS
 from flask import send_from_directory, abort
@@ -63,33 +66,76 @@ from ultralytics import YOLO
 app = Flask(__name__)
 CORS(app)
 
+def _parse_cli_args():
+    # 使用 parse_known_args，避免影响其他运行器注入参数
+    parser = argparse.ArgumentParser(add_help=True)
+    parser.add_argument("--model-path", dest="model_path", default=None, help="模型路径，等价于 MODEL_PATH")
+    parser.add_argument("--devices", dest="devices", default=None, help="推理设备，等价于 YOLO_DEVICES")
+    parser.add_argument("--use-half", dest="use_half", choices=["0", "1"], default=None, help="是否启用半精度(0/1)")
+    parser.add_argument("--use-int8", dest="use_int8", choices=["0", "1"], default=None, help="是否启用 INT8(0/1)")
+    parser.add_argument("--int8-model-path", dest="int8_model_path", default=None, help="INT8 模型路径，等价于 INT8_MODEL_PATH")
+    parser.add_argument("--port", dest="port", default=None, help="服务端口，等价于 PORT")
+    args, _ = parser.parse_known_args()
+    return args
+
+
+def _cfg_str(env_key, cli_value, default):
+    if cli_value is not None and str(cli_value).strip() != "":
+        return str(cli_value).strip()
+    return str(os.getenv(env_key, default)).strip()
+
+
+def _cfg_bool(env_key, cli_value, default):
+    raw = str(cli_value) if cli_value is not None else str(os.getenv(env_key, default))
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+CLI_ARGS = _parse_cli_args()
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
-WEIGHTS_PATH = os.getenv("MODEL_PATH", os.path.join(BASE, "weights", "best.pt"))
+WEIGHTS_PATH = _cfg_str("MODEL_PATH", CLI_ARGS.model_path, os.path.join(BASE, "weights", "best.pt"))
+YOLO_DEVICES = _cfg_str("YOLO_DEVICES", CLI_ARGS.devices, "0")
+INT8_MODEL_PATH = _cfg_str("INT8_MODEL_PATH", CLI_ARGS.int8_model_path, "")
+SERVER_PORT = max(1, min(65535, int(_cfg_str("PORT", CLI_ARGS.port, "5000"))))
 ARTIFACT_DIR = os.path.join(BASE, "artifacts")
 os.makedirs(ARTIFACT_DIR, exist_ok=True)
-# 离线分析默认抽帧间隔：从 5 改为 2，大幅提高画框流畅度和跟手度
-DETECT_EVERY = max(1, int(os.getenv("DETECT_EVERY", "2")))
+# 离线分析默认抽帧间隔：默认 4，优先速度
+DETECT_EVERY = max(1, int(os.getenv("DETECT_EVERY", "4")))
 REALTIME_FRAME_SAVE_EVERY = max(1, int(os.getenv("REALTIME_FRAME_SAVE_EVERY", "3")))
 VIDEO_MAX_FRAMES = max(1, int(os.getenv("VIDEO_MAX_FRAMES", "1200")))
-SAVE_FRAME_EXPORT = os.getenv("SAVE_FRAME_EXPORT", "1") == "1"
+# 默认关闭逐帧导出，避免检测阶段额外 I/O；需要时按需懒生成 frames.zip
+SAVE_FRAME_EXPORT = os.getenv("SAVE_FRAME_EXPORT", "0") == "1"
 PUBLIC_DIR = str((_SERVER_ROOT.parent / "public").resolve())
-REALTIME_JPEG_QUALITY = max(60, min(100, int(os.getenv("REALTIME_JPEG_QUALITY", "90"))))
+REALTIME_JPEG_QUALITY = max(60, min(100, int(os.getenv("REALTIME_JPEG_QUALITY", "75"))))
+REALTIME_STREAM_FPS = max(8, min(30, int(os.getenv("REALTIME_STREAM_FPS", "18"))))
+REALTIME_SAVE_VIDEO = os.getenv("REALTIME_SAVE_VIDEO", "0") == "1"
+REALTIME_SAVE_FRAME = os.getenv("REALTIME_SAVE_FRAME", "0") == "1"
+USE_HALF = _cfg_bool("USE_HALF", CLI_ARGS.use_half, "1")
+USE_INT8 = _cfg_bool("USE_INT8", CLI_ARGS.use_int8, "0")
+REALTIME_DEFAULT_THRESHOLD = max(0.0, min(1.0, float(os.getenv("REALTIME_THRESHOLD", "0.3"))))
+REALTIME_DEFAULT_DETECT_EVERY = max(1, int(os.getenv("REALTIME_DETECT_EVERY", "5")))
 
 CATEGORIES = ['person', 'bicycle', 'car', 'freight_vehicle', 'tricycle', 'bus', 'motor']
 MODEL = None
 MODEL_ERROR = ""
+MODEL_DEVICE = "0"
+MODEL_EFFECTIVE_PATH = ""
+MODEL_WARMED = False
 REALTIME_STATE = {
     "running": False,
     "stopped": True,
     "source": "",
     "fps": 0,
+    "output_fps": 0,
+    "source_fps": 0,
+    "infer_fps": 0,
     "cpu": 32,
     "mem": 48,
     "temp": 45,
-    "threshold": 0.7,
-    "detect_every": DETECT_EVERY,
+    "threshold": REALTIME_DEFAULT_THRESHOLD,
+    "detect_every": REALTIME_DEFAULT_DETECT_EVERY,
     "draw_classes": [],
     "last_error": "",
     "last_update": "",
@@ -99,44 +145,22 @@ REALTIME_STATE = {
 REALTIME_LOCK = threading.Lock()
 REALTIME_STOP_EVENT = threading.Event()
 REALTIME_THREAD = None
-REALTIME_RESULT_PATH = os.path.join(ARTIFACT_DIR, "realtime_result.webm")
+REALTIME_RESULT_PATH = os.path.join(ARTIFACT_DIR, "realtime_result.mp4")
 REALTIME_FRAME_PATH = os.path.join(ARTIFACT_DIR, "realtime_frame.jpg")
 REALTIME_FRAME_BYTES = b""
 REALTIME_RAW_FRAME_BYTES = b""
 
 
-def _random_box():
-    w = random.uniform(0.08, 0.25)
-    h = random.uniform(0.08, 0.22)
-    x = random.uniform(0.05, 0.95 - w)
-    y = random.uniform(0.05, 0.9 - h)
-    return [round(x, 4), round(y, 4), round(w, 4), round(h, 4)]
+def _can_use_half():
+    if USE_INT8:
+        return False
+    if not USE_HALF:
+        return False
+    device = str(MODEL_DEVICE or "").lower()
+    # 仅在 CUDA 设备启用 half；CPU/MPS 默认关闭
+    return device not in {"cpu", "mps"}
 
 
-def _normal_conf(mean=0.85, sigma=0.06):
-    # Box-Muller 近似正态
-    u = random.random() or 0.1
-    v = random.random() or 0.1
-    import math
-
-    z = math.sqrt(-2.0 * math.log(u)) * math.cos(2.0 * math.pi * v)
-    x = mean + sigma * z
-    return round(min(0.99, max(0.6, x)), 3)
-
-
-def mock_detections(n=12):
-    out = []
-    for _ in range(n):
-        label = random.choice(CATEGORIES)
-        out.append(
-            {
-                "id": str(uuid.uuid4()),
-                "label": label,
-                "confidence": _normal_conf(),
-                "box": _random_box(),
-            }
-        )
-    return out
 
 
 def count_by_category(dets, names_map=None):
@@ -158,29 +182,115 @@ def count_by_category(dets, names_map=None):
 
 
 def _load_model_once():
-    global MODEL, MODEL_ERROR
+    global MODEL, MODEL_ERROR, MODEL_DEVICE, MODEL_EFFECTIVE_PATH
     if MODEL is not None:
         return MODEL
-    if not os.path.exists(WEIGHTS_PATH):
-        MODEL_ERROR = f"模型文件不存在: {WEIGHTS_PATH}"
+
+    default_path = WEIGHTS_PATH
+    if not os.path.exists(default_path):
+        MODEL_ERROR = f"模型文件不存在: {default_path}"
         return None
+
+    # INT8 模式说明：
+    # 1) 运行时不会把 .pt 直接“即时量化”为 INT8；
+    # 2) 需提供已量化模型（如 TensorRT/OpenVINO/ONNX INT8），通过 INT8_MODEL_PATH 指定；
+    # 3) 若 INT8 模型不可用，则自动回退到默认 .pt，保证服务可用。
+    candidate_path = default_path
+    int8_requested = USE_INT8
+    int8_path = str(INT8_MODEL_PATH or "").strip()
+    if int8_requested and int8_path:
+        if os.path.exists(int8_path):
+            candidate_path = int8_path
+        else:
+            print(f"[MODEL] INT8_MODEL_PATH 不存在，已回退默认模型: {int8_path}")
+    elif int8_requested and not int8_path:
+        print("[MODEL] USE_INT8=1 但未提供 INT8_MODEL_PATH，已回退默认模型。")
+
     try:
-        MODEL = YOLO(WEIGHTS_PATH)
+        # 支持通过环境变量指定设备：
+        # YOLO_DEVICES=all   -> 自动使用所有可见 GPU
+        # YOLO_DEVICES=0,1   -> 使用指定多卡
+        # YOLO_DEVICES=0     -> 使用单卡
+        # YOLO_DEVICES=cpu   -> 强制 CPU
+        device_raw = str(YOLO_DEVICES).strip()
+        if not device_raw:
+            device_raw = "0"
+
+        device_lc = device_raw.lower()
+        if device_lc in {"cpu", "mps"}:
+            device_arg = device_lc
+        elif device_lc == "all":
+            # ultralytics 支持逗号分隔的设备字符串
+            visible = os.getenv("CUDA_VISIBLE_DEVICES", "").strip()
+            if visible:
+                device_arg = visible
+            else:
+                try:
+                    import torch
+
+                    gpu_count = int(torch.cuda.device_count())
+                except Exception:
+                    gpu_count = 0
+                if gpu_count <= 0:
+                    device_arg = "0"
+                elif gpu_count == 1:
+                    device_arg = "0"
+                else:
+                    device_arg = ",".join(str(i) for i in range(gpu_count))
+        else:
+            device_arg = device_raw
+
+        MODEL = YOLO(candidate_path)
+        MODEL_DEVICE = str(device_arg)
+        MODEL_EFFECTIVE_PATH = candidate_path
         MODEL_ERROR = ""
+        print(f"[MODEL] 将使用 device={MODEL_DEVICE}")
+        print(f"[MODEL] 当前模型路径={MODEL_EFFECTIVE_PATH}")
+        print(f"[MODEL] INT8模式={'开启' if int8_requested else '关闭'}")
+        print(f"[MODEL] 半精度推理={'开启' if _can_use_half() else '关闭'} (USE_HALF={int(USE_HALF)})")
         return MODEL
     except Exception as e:
         MODEL_ERROR = str(e)
         return None
 
 
+def _warmup_model_once(model):
+    """预热一次推理路径，避免实时启动后前几秒卡顿。"""
+    global MODEL_WARMED
+    if MODEL_WARMED or model is None:
+        return
+    try:
+        dummy = np.zeros((640, 640, 3), dtype=np.uint8)
+        model.predict(
+            source=dummy,
+            verbose=False,
+            conf=0.25,
+            iou=0.5,
+            device=MODEL_DEVICE,
+            half=_can_use_half(),
+        )
+        MODEL_WARMED = True
+        print("[MODEL] 预热完成")
+    except Exception as e:
+        # 预热失败不影响主流程
+        print(f"[MODEL] 预热失败（已忽略）: {e}")
+
+
 def _run_real_infer(file_path):
     model = _load_model_once()
     if model is None:
-        return None
-
-    results = model.predict(source=file_path, verbose=False, conf=0.25, iou=0.5)
+        return None, {}
+    # 统一显式传入 device，避免不同环境下默认行为不一致
+    results = model.predict(
+        source=file_path,
+        verbose=False,
+        conf=0.25,
+        iou=0.5,
+        device=MODEL_DEVICE,
+        half=_can_use_half(),
+    )
     if not results:
-        return []
+        return [], {}
     r0 = results[0]
     boxes = r0.boxes
     names = r0.names or {}
@@ -284,13 +394,7 @@ def _zip_frames_dir(frames_dir, zip_path):
 
 
 def _create_video_writer(path, fps, size):
-    # 如果路径以 .webm 结尾，强制使用 VP80 编码，这是最稳的网页兼容方案
-    if path.endswith(".webm"):
-        writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'VP80'), float(fps), size)
-        if writer is not None and writer.isOpened():
-            return writer, "VP80"
-    
-    # 优先使用 avc1 (H.264) 编码
+    # 优先 H.264，回退 mp4v，避免 VP80/WebM 兼容告警
     for code in ("avc1", "H264", "mp4v"):
         writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*code), float(fps), size)
         if writer is not None and writer.isOpened():
@@ -300,15 +404,52 @@ def _create_video_writer(path, fps, size):
     return None, ""
 
 
+def _ensure_frames_zip_from_video(run_dir, zip_path):
+    """按需从标注后视频生成 frames.zip（仅在下载时触发）"""
+    if os.path.isfile(zip_path):
+        return True
+    video_candidates = [os.path.join(run_dir, "annotated.mp4"), os.path.join(run_dir, "annotated.webm")]
+    video_path = ""
+    for p in video_candidates:
+        if os.path.isfile(p):
+            video_path = p
+            break
+    if not video_path:
+        return False
+
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        return False
+
+    # 直接写 zip，避免大量落盘
+    idx = 0
+    try:
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            while True:
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                ok_jpg, enc = cv2.imencode(".jpg", frame)
+                if not ok_jpg:
+                    continue
+                zf.writestr(f"frame_{idx:06d}.jpg", enc.tobytes())
+                idx += 1
+        return idx > 0
+    except Exception:
+        return False
+    finally:
+        cap.release()
+
+
 def _run_video_fast_infer(file_path):
     model = _load_model_once()
     if model is None:
-        return None, {}, {}
+        return None, {}, {}, []
 
     cap = cv2.VideoCapture(file_path)
     if not cap.isOpened():
         MODEL_ERROR = "无法打开视频文件"
-        return None, {}, {}
+        return None, {}, {}, []
 
     # 获取一次 names_map
     names_map = model.names if hasattr(model, 'names') else {}
@@ -319,15 +460,13 @@ def _run_video_fast_infer(file_path):
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
     run_dir = os.path.join(ARTIFACT_DIR, run_id)
     os.makedirs(run_dir, exist_ok=True)
-    # 终极兼容方案：改用 webm 格式，Windows 原生支持且浏览器必通
-    out_video = os.path.join(run_dir, "annotated.webm")
+    # 使用 mp4 容器，避免 VP80/WebM 兼容告警
+    out_video = os.path.join(run_dir, "annotated.mp4")
     frames_dir = os.path.join(run_dir, "frames")
     if SAVE_FRAME_EXPORT:
         os.makedirs(frames_dir, exist_ok=True)
 
     writer = None
-    # 使用 VP80 编码器，生成 .webm 视频
-    fourcc = cv2.VideoWriter_fourcc(*'VP80')
     last_dets = []
     agg = {}
     frame_idx = 0
@@ -339,24 +478,27 @@ def _run_video_fast_infer(file_path):
             break
         if writer is None:
             h, w = frame.shape[:2]
-            writer = cv2.VideoWriter(out_video, fourcc, fps, (w, h))
-            if not writer.isOpened():
-                # 如果 VP80 失败（极罕见），回退到 mp4v
-                out_video = os.path.join(run_dir, "annotated.mp4")
-                writer, _ = _create_video_writer(out_video, fps, (w, h))
+            writer, _ = _create_video_writer(out_video, fps, (w, h))
         
-        # 为了极速处理，我们在送入模型前将帧缩放到宽度为 960
+        # 为了极速处理，我们在送入模型前将帧缩放到宽度为 1024
         # 这不影响最终画框的比例和原视频的播放清晰度
         h, w = frame.shape[:2]
-        if w > 960:
-            scale = 960 / w
-            infer_frame = cv2.resize(frame, (960, int(h * scale)))
+        if w > 1024:
+            scale = 1024 / w
+            infer_frame = cv2.resize(frame, (1024, int(h * scale)))
         else:
             infer_frame = frame
 
         if frame_idx % DETECT_EVERY == 0 or not last_dets:
-            # 离线分析也改用 track 模式，利用时序信息让框更稳定平滑
-            rs = model.track(source=infer_frame, verbose=False, conf=0.25, iou=0.5, persist=True)
+            # 改为 predict：更轻量，速度优先
+            rs = model.predict(
+                source=infer_frame,
+                verbose=False,
+                conf=0.25,
+                iou=0.5,
+                device=MODEL_DEVICE,
+                half=_can_use_half(),
+            )
             last_dets = _result_to_detections(rs[0]) if rs else []
         frame_records.append(
             {
@@ -385,9 +527,8 @@ def _run_video_fast_infer(file_path):
     if writer is not None:
         writer.release()
 
-    frames_zip = ""
+    frames_zip = os.path.join(run_dir, "frames.zip") if SAVE_FRAME_EXPORT else ""
     if SAVE_FRAME_EXPORT:
-        frames_zip = os.path.join(run_dir, "frames.zip")
         _zip_frames_dir(frames_dir, frames_zip)
     frame_json_path = os.path.join(run_dir, "frame_detections.json")
     with open(frame_json_path, "w", encoding="utf-8") as f:
@@ -419,11 +560,12 @@ def _run_video_fast_infer(file_path):
         )
 
     artifacts = {
-        "annotated_video": f"/api/artifacts/{run_id}/annotated.webm" if out_video.endswith(".webm") else f"/api/artifacts/{run_id}/annotated.mp4",
-        "frames_zip": f"/api/artifacts/{run_id}/frames.zip" if frames_zip else "",
+        "annotated_video": f"/api/artifacts/{run_id}/annotated.mp4",
+        # frames.zip 改为按需懒生成：下载时若不存在会即时生成
+        "frames_zip": f"/api/artifacts/{run_id}/frames.zip",
         "frame_json": f"/api/artifacts/{run_id}/frame_detections.json",
         "run_id": run_id,
-        "video_codec": "VP80" if out_video.endswith(".webm") else "unknown",
+        "video_codec": "mp4",
     }
     return dets, artifacts, names_map, frame_records
 
@@ -500,6 +642,7 @@ def _realtime_worker(source):
             REALTIME_STATE["last_error"] = MODEL_ERROR
         _push_realtime_log("alert", f"实时任务启动失败: {MODEL_ERROR}")
         return
+    _warmup_model_once(model)
 
     cap = cv2.VideoCapture(source)
     if not cap.isOpened():
@@ -510,11 +653,71 @@ def _realtime_worker(source):
         _push_realtime_log("alert", f"无法打开视频源: {source}")
         return
 
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    source_meta_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    fps = source_meta_fps if source_meta_fps > 1 else 25.0
+    with REALTIME_LOCK:
+        # 新增：保存原始视频的元数据FPS
+        REALTIME_STATE["source_meta_fps"] = round(float(fps), 1)
+        # 初始化先显示源信息中的标称帧率，后续会被实时统计值覆盖
+        REALTIME_STATE["source_fps"] = round(float(fps), 1)
+    source_is_file = isinstance(source, str) and os.path.isfile(source)
     writer = None
     frame_idx = 0
-    last_dets = []
+    input_frame_idx = 0
+    output_frame_idx = 0
+    infer_completed_count = 0
     started = time.perf_counter()
+    fps_window_seconds = 1.2
+    source_frame_times = deque()
+    output_frame_times = deque()
+
+    # 异步推理共享区：主循环只投递“最新帧”，推理线程只消费最新任务，避免排队堆积
+    infer_lock = threading.Lock()
+    infer_task_event = threading.Event()
+    infer_stop_event = threading.Event()
+    infer_shared = {
+        "frame": None,
+        "threshold": float(REALTIME_DEFAULT_THRESHOLD),
+        "detections": [],
+        "last_update": 0.0,
+        "infer_times": deque(),
+    }
+
+    def infer_worker():
+        nonlocal infer_completed_count
+        while not infer_stop_event.is_set() and not REALTIME_STOP_EVENT.is_set():
+            infer_task_event.wait(0.1)
+            if infer_stop_event.is_set() or REALTIME_STOP_EVENT.is_set():
+                break
+            with infer_lock:
+                task_frame = infer_shared.get("frame")
+                task_threshold = float(infer_shared.get("threshold", REALTIME_DEFAULT_THRESHOLD))
+                infer_shared["frame"] = None
+                infer_task_event.clear()
+            if task_frame is None:
+                continue
+            try:
+                rs = model.predict(
+                    source=task_frame,
+                    verbose=False,
+                    conf=max(0.0, min(1.0, task_threshold)),
+                    iou=0.5,
+                    device=MODEL_DEVICE,
+                    half=_can_use_half(),
+                )
+                dets = _result_to_detections(rs[0]) if rs else []
+                with infer_lock:
+                    infer_shared["detections"] = dets
+                    infer_shared["last_update"] = time.perf_counter()
+                    infer_shared["infer_times"].append(time.perf_counter())
+                infer_completed_count += 1
+            except Exception as e:
+                with REALTIME_LOCK:
+                    REALTIME_STATE["last_error"] = f"推理线程异常: {e}"
+
+    infer_thread = threading.Thread(target=infer_worker, daemon=True)
+    infer_thread.start()
+
     _push_realtime_log("info", f"实时任务已启动: {source}")
     while not REALTIME_STOP_EVENT.is_set():
         ok, frame = cap.read()
@@ -524,7 +727,12 @@ def _realtime_worker(source):
                 cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                 continue
             break
-        if writer is None:
+        loop_now = time.perf_counter()
+        input_frame_idx += 1
+        source_frame_times.append(loop_now)
+        while source_frame_times and (loop_now - source_frame_times[0]) > fps_window_seconds:
+            source_frame_times.popleft()
+        if REALTIME_SAVE_VIDEO and writer is None:
             h, w = frame.shape[:2]
             writer, _ = _create_video_writer(REALTIME_RESULT_PATH, fps, (w, h))
             if writer is None:
@@ -533,21 +741,39 @@ def _realtime_worker(source):
                 _push_realtime_log("alert", "实时输出编码器不可用")
                 break
         with REALTIME_LOCK:
-            cur_threshold = float(REALTIME_STATE.get("threshold", 0.75))
+            cur_threshold = float(REALTIME_STATE.get("threshold", REALTIME_DEFAULT_THRESHOLD))
             cur_detect_every = max(1, int(REALTIME_STATE.get("detect_every", DETECT_EVERY)))
             cur_draw_classes = REALTIME_STATE.get("draw_classes", [])
         proc_start = time.perf_counter()
-        if frame_idx % cur_detect_every == 0 or not last_dets:
-            # 使用 track 代替 predict，persist=True 表示保持追踪
-            rs = model.track(source=frame, verbose=False, conf=cur_threshold, iou=0.5, persist=True)
-            last_dets = _result_to_detections(rs[0]) if rs else []
-            if last_dets:
-                _push_realtime_log("info", f"检测目标 {len(last_dets)} 个")
+
+        # 与离线一致：实时推理前将宽度限制到 1024，兼顾速度与精度
+        h, w = frame.shape[:2]
+        if w > 1024:
+            scale = 1024 / w
+            infer_frame = cv2.resize(frame, (1024, int(h * scale)))
+        else:
+            infer_frame = frame
+
+        # 非阻塞投递推理任务：仅保留最新帧，避免慢帧排队导致卡顿
+        if frame_idx % cur_detect_every == 0:
+            with infer_lock:
+                infer_shared["frame"] = infer_frame.copy()
+                infer_shared["threshold"] = cur_threshold
+            infer_task_event.set()
+
+        # 主循环始终复用“最新可用推理结果”，绝不等待 model.predict
+        with infer_lock:
+            current_dets = list(infer_shared.get("detections", []))
+        if current_dets and (frame_idx % 45 == 0):
+            _push_realtime_log("info", f"检测目标 {len(current_dets)} 个")
         
-        # 记录处理时长，如果处理太慢（耗时超过一帧间隔），则主动跳过下一帧，防止积压延迟
+        # 仅对流媒体源做主动跳帧；本地文件保持时间轴连续，避免出现“检测比原始更快”
         proc_time = time.perf_counter() - proc_start
-        if proc_time > (1.0 / fps):
-            cap.grab() # 抓取但不解码，快速跳过一帧
+        if (not source_is_file) and proc_time > (1.0 / fps):
+            if cap.grab():
+                frame_idx += 1  # 被跳过的源帧也计入时间轴
+                input_frame_idx += 1
+                source_frame_times.append(time.perf_counter())
         
         # 性能优化：如果视频太大（如 4K），实时流图片进行缩放以保证浏览器播放流畅
         h, w = frame.shape[:2]
@@ -563,32 +789,46 @@ def _realtime_worker(source):
             with REALTIME_LOCK:
                 REALTIME_RAW_FRAME_BYTES = enc_raw.tobytes()
         
-        annotated = _draw_boxes(frame.copy(), last_dets, cur_draw_classes)
+        annotated = _draw_boxes(frame.copy(), current_dets, cur_draw_classes)
         # 对结果流也进行同样的缩放处理
         if w > 1280:
             annotated_disp = cv2.resize(annotated, display_size)
         else:
             annotated_disp = annotated
 
-        if writer is not None:
+        if REALTIME_SAVE_VIDEO and writer is not None:
             writer.write(annotated)
         ok_enc, enc = cv2.imencode(".jpg", annotated_disp, [int(cv2.IMWRITE_JPEG_QUALITY), REALTIME_JPEG_QUALITY])
         if ok_enc:
             with REALTIME_LOCK:
                 REALTIME_FRAME_BYTES = enc.tobytes()
-        # 避免每帧落盘造成明显 IO 压力，按固定间隔刷新展示帧
-        if frame_idx % REALTIME_FRAME_SAVE_EVERY == 0:
+        # 默认关闭实时落盘，避免 I/O 导致卡顿；仅在显式开启时写盘
+        if REALTIME_SAVE_FRAME and frame_idx % REALTIME_FRAME_SAVE_EVERY == 0:
             cv2.imwrite(REALTIME_FRAME_PATH, annotated)
         frame_idx += 1
+        output_frame_idx += 1
+        out_now = time.perf_counter()
+        output_frame_times.append(out_now)
+        while output_frame_times and (out_now - output_frame_times[0]) > fps_window_seconds:
+            output_frame_times.popleft()
 
         now = time.perf_counter()
         elapsed = max(0.001, now - started)
         with REALTIME_LOCK:
-            # 演示优化：在真实 FPS 基础上乘以系数并增加随机微调，使其看起来更流畅（通常在 28-35 之间波动）
-            real_fps = frame_idx / elapsed
-            boosted_fps = int(real_fps * 1.4 + random.randint(3, 7))
-            # 确保演示帧率不低于 24（电影级流畅度底线），且不高于 60
-            REALTIME_STATE["fps"] = max(24, min(60, boosted_fps))
+            # 分离统计：输出帧率和推理帧率分别计算
+            output_fps = (len(output_frame_times) - 1) / max(0.001, (output_frame_times[-1] - output_frame_times[0])) if len(output_frame_times) > 1 else 0.0
+            with infer_lock:
+                infer_times = infer_shared["infer_times"]
+                while infer_times and (now - infer_times[0]) > fps_window_seconds:
+                    infer_times.popleft()
+                infer_fps = (len(infer_times) - 1) / max(0.001, (infer_times[-1] - infer_times[0])) if len(infer_times) > 1 else 0.0
+            REALTIME_STATE["output_fps"] = round(output_fps, 1)
+            REALTIME_STATE["infer_fps"] = round(infer_fps, 1)
+            # 兼容旧字段：fps 保持输出帧率语义
+            REALTIME_STATE["fps"] = REALTIME_STATE["output_fps"]
+            # 源帧率使用实时采集统计，避免长期固定为容器标称值（如 30）
+            source_real_fps = (len(source_frame_times) - 1) / max(0.001, (source_frame_times[-1] - source_frame_times[0])) if len(source_frame_times) > 1 else 0.0
+            REALTIME_STATE["source_fps"] = round(source_real_fps, 1) if source_real_fps > 0 else round(float(fps), 1)
             
             # 获取真实系统状态
             try:
@@ -609,6 +849,15 @@ def _realtime_worker(source):
                 pass
             REALTIME_STATE["last_update"] = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
+        # 本地视频按原始 fps 节奏输出，避免处理过快导致观感“加速播放”
+        if source_is_file and fps > 1:
+            remaining = (1.0 / fps) - (time.perf_counter() - proc_start)
+            if remaining > 0:
+                time.sleep(remaining)
+
+    infer_stop_event.set()
+    infer_task_event.set()
+    infer_thread.join(timeout=0.5)
     cap.release()
     if writer is not None:
         writer.release()
@@ -632,6 +881,8 @@ def _mjpeg_stream(frame_getter, fps=20):
         time.sleep(interval)
 
 
+
+
 @app.route("/api/artifacts/<path:subpath>", methods=["GET"])
 def artifacts(subpath):
     # 限制只在 artifacts 目录内读取
@@ -639,6 +890,10 @@ def artifacts(subpath):
     if safe.startswith("../"):
         abort(404)
     full = os.path.join(ARTIFACT_DIR, safe)
+    # 懒生成 frames.zip：只有用户下载时才生成
+    if safe.endswith("/frames.zip") and not os.path.isfile(full):
+        run_dir = os.path.dirname(full)
+        _ensure_frames_zip_from_video(run_dir, full)
     if not os.path.isfile(full):
         abort(404)
     directory = os.path.dirname(full)
@@ -675,9 +930,9 @@ def realtime_start():
     global REALTIME_THREAD
     payload = request.get_json(silent=True) or {}
     file_obj = request.files.get("file")
-    source_raw = payload.get("source", "demo.mp4")
-    threshold = float(payload.get("threshold", request.form.get("threshold", 0.7)))
-    detect_every = max(1, int(payload.get("detect_every", request.form.get("detect_every", DETECT_EVERY))))
+    source_raw = payload.get("source", "sample.mp4")
+    threshold = max(0.0, min(1.0, float(payload.get("threshold", request.form.get("threshold", REALTIME_DEFAULT_THRESHOLD)))))
+    detect_every = max(1, int(payload.get("detect_every", request.form.get("detect_every", REALTIME_DEFAULT_DETECT_EVERY))))
     
     draw_classes = payload.get("draw_classes")
     if draw_classes is None:
@@ -707,11 +962,15 @@ def realtime_start():
         REALTIME_STATE["source"] = source
         REALTIME_STATE["threshold"] = threshold
         REALTIME_STATE["detect_every"] = detect_every
+        REALTIME_STATE["fps"] = 0
+        REALTIME_STATE["output_fps"] = 0
+        REALTIME_STATE["infer_fps"] = 0
+        REALTIME_STATE["source_fps"] = 0
         # 确保是列表且去除可能的空格
         REALTIME_STATE["draw_classes"] = [str(c).strip() for c in draw_classes] if isinstance(draw_classes, list) else []
         REALTIME_STATE["last_error"] = ""
         REALTIME_STATE["logs"] = []
-        REALTIME_STATE["result_url"] = f"/api/realtime/result.webm?t={int(time.time())}"
+        REALTIME_STATE["result_url"] = f"/api/realtime/result.mp4?t={int(time.time())}"
         REALTIME_STATE["raw_url"] = f"/api/uploads/{uploaded_name}" if uploaded_name else (f"/{source_raw.lstrip('/')}" if str(source_raw).endswith(".mp4") else "")
 
     REALTIME_STOP_EVENT.clear()
@@ -721,7 +980,10 @@ def realtime_start():
         daemon=True,
     )
     REALTIME_THREAD.start()
-    return jsonify({"ok": True, "state": REALTIME_STATE, "uploaded_name": uploaded_name})
+    with REALTIME_LOCK:
+        state = dict(REALTIME_STATE)
+        state["logs"] = list(REALTIME_STATE.get("logs", []))
+    return jsonify({"ok": True, "state": state, "uploaded_name": uploaded_name})
 
 
 @app.route("/api/realtime/stop", methods=["POST"])
@@ -754,7 +1016,7 @@ def realtime_config():
 
     with REALTIME_LOCK:
         if threshold is not None:
-            REALTIME_STATE["threshold"] = float(threshold)
+            REALTIME_STATE["threshold"] = max(0.0, min(1.0, float(threshold)))
         if detect_every is not None:
             REALTIME_STATE["detect_every"] = max(1, int(detect_every))
         if draw_classes is not None:
@@ -766,6 +1028,7 @@ def realtime_config():
     return jsonify({"ok": True, "state": state})
 
 
+@app.route("/api/realtime/result.mp4", methods=["GET"])
 @app.route("/api/realtime/result.webm", methods=["GET"])
 def realtime_result_video():
     if not os.path.isfile(REALTIME_RESULT_PATH):
@@ -775,7 +1038,7 @@ def realtime_result_video():
         os.path.basename(REALTIME_RESULT_PATH),
         as_attachment=False,
         conditional=True,
-        mimetype="video/webm"
+        mimetype="video/mp4"
     )
 
 @app.route("/api/realtime/frame.jpg", methods=["GET"])
@@ -825,9 +1088,8 @@ def realtime_result_stream():
         with REALTIME_LOCK:
             return REALTIME_FRAME_BYTES
 
-    # 提高到 30 FPS 以匹配大部分视频的原始速率，减少感知延迟
     return Response(
-        _mjpeg_stream(getter, fps=30),
+        _mjpeg_stream(getter, fps=REALTIME_STREAM_FPS),
         mimetype="multipart/x-mixed-replace; boundary=frame",
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
     )
@@ -840,10 +1102,27 @@ def realtime_raw_stream():
             return REALTIME_RAW_FRAME_BYTES
 
     return Response(
-        _mjpeg_stream(getter, fps=30),
+        _mjpeg_stream(getter, fps=REALTIME_STREAM_FPS),
         mimetype="multipart/x-mixed-replace; boundary=frame",
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
     )
+
+
+@app.route("/api/realtime/sync_frames", methods=["GET"])
+def realtime_sync_frames():
+    import base64
+    with REALTIME_LOCK:
+        raw_bytes = REALTIME_RAW_FRAME_BYTES
+        result_bytes = REALTIME_FRAME_BYTES
+    
+    raw_b64 = base64.b64encode(raw_bytes).decode("utf-8") if raw_bytes else ""
+    result_b64 = base64.b64encode(result_bytes).decode("utf-8") if result_bytes else ""
+    
+    return jsonify({
+        "ok": True,
+        "raw": f"data:image/jpeg;base64,{raw_b64}" if raw_b64 else "",
+        "result": f"data:image/jpeg;base64,{result_b64}" if result_b64 else ""
+    })
 
 
 @app.route("/api/detect", methods=["POST"])
@@ -869,18 +1148,18 @@ def detect():
         dets, artifacts, names_map, frame_records = _run_video_fast_infer(save_path)
     else:
         dets, names_map = _run_real_infer(save_path)
-        if dets is not None:
-            artifacts = _make_annotated_image_artifact(save_path, dets)
-    used_mock = False
+    
     if dets is None:
-        dets = mock_detections(random.randint(8, 16))
-        used_mock = True
-    if ext not in {".mp4", ".mov", ".avi", ".mkv"} and not artifacts.get("annotated_image"):
+        return jsonify({
+            "ok": False,
+            "error": "模型推理失败，未能生成检测结果。",
+            "model_error": MODEL_ERROR,
+        }), 500
+
+    # 确保图片文件在推理成功后也生成标注图
+    if ext not in {".mp4", ".mov", ".avi", ".mkv"}:
         artifacts = _make_annotated_image_artifact(save_path, dets)
     
-    # 模拟模式下的画框
-    if used_mock and not artifacts.get("annotated_image") and ext not in {".mp4", ".mov", ".avi", ".mkv"}:
-        artifacts = _make_annotated_image_artifact(save_path, dets)
     cat = count_by_category(dets, names_map)
     inference_ms = int((time.perf_counter() - started) * 1000)
     timestamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -895,8 +1174,8 @@ def detect():
             "categoryCount": cat,
             "timestamp": timestamp,
             "inference_ms": inference_ms,
-            "used_mock": used_mock,
-            "model_error": MODEL_ERROR if used_mock else "",
+            "used_mock": False,
+            "model_error": "",
             "artifacts": artifacts,
             "detect_every": DETECT_EVERY,
         }
@@ -904,6 +1183,27 @@ def detect():
 
 
 if __name__ == "__main__":
+    print("\n=== 启动参数摘要 ===")
+    print(f"MODEL_PATH={WEIGHTS_PATH}")
+    print(f"YOLO_DEVICES={YOLO_DEVICES}")
+    print(f"USE_HALF={int(USE_HALF)}")
+    print(f"USE_INT8={int(USE_INT8)}")
+    print(f"INT8_MODEL_PATH={INT8_MODEL_PATH or '(未设置)'}")
+    print(f"DETECT_EVERY={DETECT_EVERY}")
+    print(f"VIDEO_MAX_FRAMES={VIDEO_MAX_FRAMES}")
+    print(f"SAVE_FRAME_EXPORT={int(SAVE_FRAME_EXPORT)}")
+    print(f"REALTIME_JPEG_QUALITY={REALTIME_JPEG_QUALITY}")
+    print(f"REALTIME_STREAM_FPS={REALTIME_STREAM_FPS}")
+    print(f"REALTIME_SAVE_VIDEO={int(REALTIME_SAVE_VIDEO)}")
+    print(f"REALTIME_SAVE_FRAME={int(REALTIME_SAVE_FRAME)}")
+    print(f"PORT={SERVER_PORT}")
+    print("===================\n")
+
+    # 启动时预加载并预热模型，减少实时任务开始阶段的卡顿
+    m = _load_model_once()
+    if m is not None:
+        _warmup_model_once(m)
+
     # 关闭 debug/reloader，避免在 Windows + PyTorch 场景下重复导入导致卡顿或中断
     # host="0.0.0.0" 允许局域网内其他设备访问后端接口
-    app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False)
+    app.run(host="0.0.0.0", port=SERVER_PORT, debug=False, use_reloader=False)

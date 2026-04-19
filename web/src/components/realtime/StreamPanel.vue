@@ -1,8 +1,12 @@
 <template>
   <div class="stream-box" :class="{ large }">
     <div class="tag">{{ label }}</div>
+    <div v-if="showWaiting" class="waiting">
+      <div class="waiting-title">已选择视频源</div>
+      <div class="waiting-sub">点击「开始检测」后显示实时画面</div>
+    </div>
     <img
-      v-if="showImage"
+      v-else-if="showImage"
       class="vid"
       :src="videoSrc"
       @click="openPreview"
@@ -20,7 +24,7 @@
       @click="openPreview"
       @error="useFallback = true"
     />
-    <canvas v-show="useFallback || !videoSrc" ref="cvRef" class="cv" />
+    <canvas v-else ref="cvRef" class="cv" />
     <button
       v-if="videoSrc && !useFallback"
       class="zoom-btn"
@@ -74,9 +78,35 @@ const videoRef = ref(null)
 const cvRef = ref(null)
 const useFallback = ref(false)
 const previewVisible = ref(false)
-const showImage = computed(() => /\.(jpg|jpeg|png|webp)(\?|$)/i.test(props.videoSrc || ''))
+const showImage = computed(() => {
+  const src = String(props.videoSrc || '')
+  if (!src) return false
+  if (/^data:image\//i.test(src)) return true
+  return /\.(jpg|jpeg|png|webp)(\?|$)/i.test(src)
+})
+const showWaiting = computed(() => !props.running && !props.videoSrc)
 let raf = 0
 let t = 0
+
+function stopFallbackLoop() {
+  if (raf) {
+    cancelAnimationFrame(raf)
+    raf = 0
+  }
+}
+
+function maybeStartFallbackLoop() {
+  if (showWaiting.value) {
+    stopFallbackLoop()
+    return
+  }
+  if (!(useFallback.value || !props.videoSrc)) {
+    stopFallbackLoop()
+    return
+  }
+  if (raf) return
+  drawFallback()
+}
 
 function openPreview() {
   if (!props.videoSrc || useFallback.value) return
@@ -84,6 +114,10 @@ function openPreview() {
 }
 
 function drawFallback() {
+  if (!(useFallback.value || !props.videoSrc)) {
+    stopFallbackLoop()
+    return
+  }
   const cv = cvRef.value
   if (!cv) return
   const ctx = cv.getContext('2d')
@@ -147,22 +181,38 @@ onMounted(() => {
   useFallback.value = false
   setTimeout(() => {
     if (!props.videoSrc) useFallback.value = true
+    maybeStartFallbackLoop()
   }, 0)
   resize()
   window.addEventListener('resize', resize)
-  drawFallback()
+  maybeStartFallbackLoop()
 })
 
 watch(
   () => props.videoSrc,
   () => {
     useFallback.value = false
+    maybeStartFallbackLoop()
+  }
+)
+
+watch(
+  () => useFallback.value,
+  () => {
+    maybeStartFallbackLoop()
+  }
+)
+
+watch(
+  () => showWaiting.value,
+  () => {
+    maybeStartFallbackLoop()
   }
 )
 
 onUnmounted(() => {
   window.removeEventListener('resize', resize)
-  cancelAnimationFrame(raf)
+  stopFallbackLoop()
 })
 </script>
 
@@ -193,6 +243,27 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(14, 165, 233, 0.4);
   border-radius: 6px;
+}
+.waiting {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: linear-gradient(180deg, rgba(240, 249, 255, 0.96), rgba(224, 242, 254, 0.88));
+  color: #0369a1;
+  text-align: center;
+}
+.waiting-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+.waiting-sub {
+  font-size: 13px;
+  color: #64748b;
 }
 .vid,
 .cv {

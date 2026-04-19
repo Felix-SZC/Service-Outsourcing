@@ -32,8 +32,14 @@
               <el-button size="small" text circle @click="fullscreenHalf('raw')"><el-icon><FullScreen /></el-icon></el-button>
             </div>
             <div class="media-wrap">
-              <video v-if="activeItem.type === 'video'" :src="activeItem.previewUrl" class="media" controls />
-              <img v-else :src="activeItem.previewUrl" class="media" alt="" />
+              <DetectionOverlay
+                :key="`raw-${activeItem.name}`"
+                class="overlay-fill"
+                :url="activeItem.previewUrl"
+                :kind="activeItem.type"
+                :detections="[]"
+                :frames="[]"
+              />
             </div>
           </div>
           <div ref="resultHalfRef" class="half">
@@ -113,6 +119,14 @@
         <el-col :xs="24" :lg="15" class="col">
           <el-card v-if="queue.length" class="panel queue-card" shadow="never">
             <template #header>任务队列（点击行切换预览）</template>
+            <div v-if="exporting" class="export-progress-box">
+              <div class="export-progress-head">
+                <span>正在导出：{{ exportTargetName }}</span>
+                <span>{{ exportProgress }}%</span>
+              </div>
+              <el-progress :percentage="exportProgress" :stroke-width="8" striped striped-flow />
+              <div class="export-progress-text">{{ exportProgressText }}</div>
+            </div>
             <el-table :data="queue" size="small" highlight-current-row @current-change="onCurrentChange">
               <el-table-column prop="name" label="文件名" min-width="200" />
               <el-table-column prop="type" label="类型" width="80">
@@ -125,8 +139,15 @@
               </el-table-column>
               <el-table-column label="操作" width="100" align="center">
                 <template #default="{ row }">
-                  <el-button size="small" type="primary" text :disabled="!row.detections?.length" @click.stop="exportRowResult(row)">
-                    导出
+                  <el-button
+                    size="small"
+                    type="primary"
+                    text
+                    :loading="exporting && exportingRowKey === `${row.name}-${row.size}`"
+                    :disabled="!row.detections?.length || (exporting && exportingRowKey !== `${row.name}-${row.size}`)"
+                    @click.stop="exportRowResult(row)"
+                  >
+                    {{ exporting && exportingRowKey === `${row.name}-${row.size}` ? '导出中' : '导出' }}
                   </el-button>
                 </template>
               </el-table-column>
@@ -181,6 +202,11 @@ const previewTitle = ref('')
 const previewUrl = ref('')
 const previewKind = ref('image')
 const previewUseOverlay = ref(false)
+const exporting = ref(false)
+const exportTargetName = ref('')
+const exportProgress = ref(0)
+const exportProgressText = ref('')
+const exportingRowKey = ref('')
 
 function onBeforeUnload() {
   try {
@@ -434,54 +460,98 @@ function triggerDownload(payload, namePrefix) {
 }
 
 async function exportRowResult(row) {
-  // 一键导出：视频优先导出逐帧对应 JSON；图片导出汇总 JSON
-  if (row.type === 'video' && row.artifacts?.frame_json) {
-    await downloadArtifact(row.artifacts.frame_json, 'frame_detections.json')
-  } else {
-    const payload = exportPayloadFromResult({
-      sourceFile: row.name || 'unknown',
-      timestamp: row.timestamp || new Date().toISOString(),
-      inferenceMs: Number(row.inferenceMs || 0),
-      detections: row.detections || [],
-      categoryCount: row.categoryCount || {},
-    })
-    triggerDownload(payload, 'offline-item')
-  }
-  const tasks = []
-  if (row.artifacts?.annotated_video) tasks.push([row.artifacts.annotated_video, 'annotated.mp4'])
-  if (row.artifacts?.frames_zip) tasks.push([row.artifacts.frames_zip, 'frames.zip'])
-  if (row.artifacts?.annotated_image) tasks.push([row.artifacts.annotated_image, 'annotated.jpg'])
+  exporting.value = true
+  exportTargetName.value = row.name || 'unknown'
+  exportProgress.value = 0
+  exportProgressText.value = '正在准备导出任务...'
+  exportingRowKey.value = `${row.name}-${row.size}`
+  try {
+    const tasks = []
+    // 第 1 步：JSON（视频优先逐帧JSON，图片为汇总JSON）
+    tasks.push(['json', 'JSON结果'])
+    if (row.artifacts?.annotated_video) tasks.push([row.artifacts.annotated_video, '检测视频'])
+    if (row.artifacts?.frames_zip) tasks.push([row.artifacts.frames_zip, '逐帧压缩包'])
+    if (row.artifacts?.annotated_image) tasks.push([row.artifacts.annotated_image, '检测图片'])
 
-  let okCount = 0
-  for (const [url, name] of tasks) {
-    const ok = await downloadArtifact(url, name)
-    if (ok) okCount += 1
+    const totalSteps = tasks.length
+    let finishedSteps = 0
+    let okCount = 0
+    let jsonOk = false
+
+    for (const [url, name] of tasks) {
+      exportProgressText.value = `正在导出：${name}`
+      let ok = false
+
+      if (url === 'json') {
+        if (row.type === 'video' && row.artifacts?.frame_json) {
+          ok = await downloadArtifact(row.artifacts.frame_json, 'frame_detections.json')
+        } else {
+          const payload = exportPayloadFromResult({
+            sourceFile: row.name || 'unknown',
+            timestamp: row.timestamp || new Date().toISOString(),
+            inferenceMs: Number(row.inferenceMs || 0),
+            detections: row.detections || [],
+            categoryCount: row.categoryCount || {},
+          })
+          triggerDownload(payload, 'offline-item')
+          ok = true
+        }
+        jsonOk = ok
+      } else {
+        ok = await downloadArtifact(url, name)
+      }
+
+      finishedSteps += 1
+      exportProgress.value = Math.round((finishedSteps / totalSteps) * 100)
+      if (ok) okCount += 1
+    }
+
+    exportProgressText.value = '导出完成'
+    if (totalSteps === 1) {
+      ElMessage.success(`已导出 ${row.name}（仅 JSON）`)
+      return
+    }
+    if (okCount === totalSteps) {
+      ElMessage.success(`已导出 ${row.name}（JSON + ${okCount - 1} 个文件）`)
+      return
+    }
+    const attachTotal = totalSteps - 1
+    const attachOk = Math.max(0, okCount - (jsonOk ? 1 : 0))
+    ElMessage.warning(`已导出 ${row.name}（JSON ${jsonOk ? '成功' : '失败'}，附件成功 ${attachOk}/${attachTotal}）`)
+  } finally {
+    setTimeout(() => {
+      exporting.value = false
+      exportTargetName.value = ''
+      exportProgress.value = 0
+      exportProgressText.value = ''
+      exportingRowKey.value = ''
+    }, 600)
   }
-  if (!tasks.length) {
-    ElMessage.success(`已导出 ${row.name}（仅 JSON）`)
-    return
-  }
-  if (okCount === tasks.length) {
-    ElMessage.success(`已导出 ${row.name}（JSON + ${okCount} 个文件）`)
-    return
-  }
-  ElMessage.warning(`已导出 ${row.name}（JSON 已下载，附件成功 ${okCount}/${tasks.length}）`)
 }
 
 function openPreview(which) {
-  if (!activeItem.value) return
+  if (!activeItem.value) return;
+  const item = activeItem.value;
   if (which === 'raw') {
-    previewTitle.value = '原始画面 - 放大预览'
-    previewUrl.value = activeItem.value.previewUrl
-    previewKind.value = activeItem.value.type === 'video' ? 'video' : 'image'
-    previewUseOverlay.value = false
+    previewTitle.value = '原始画面 - 放大预览';
+    previewUrl.value = item.previewUrl;
+    previewKind.value = item.type;
+    previewUseOverlay.value = false;
   } else {
-    previewTitle.value = '检测结果 - 放大预览'
-    previewUrl.value = activeItem.value.previewUrl
-    previewUseOverlay.value = true
-    previewKind.value = activeItem.value.type === 'video' ? 'video' : 'image'
+    // 优先使用后端返回的带标注的视频/图片 URL
+    const resultUrl = item.artifacts?.annotated_video || item.artifacts?.annotated_image;
+    if (!resultUrl) {
+      ElMessage.warning('检测结果的URL无效，将回退到原始画面预览。');
+      // 作为兜底，如果结果URL不存在，仍然显示原始画面但带框
+      previewUrl.value = item.previewUrl;
+    } else {
+      previewUrl.value = resultUrl;
+    }
+    previewTitle.value = '检测结果 - 放大预览';
+    previewUseOverlay.value = true;
+    previewKind.value = item.type;
   }
-  previewVisible.value = true
+  previewVisible.value = true;
 }
 
 async function fullscreenHalf(which) {
@@ -541,6 +611,26 @@ async function fullscreenHalf(which) {
 }
 .queue-card :deep(.el-card__body) {
   padding: 8px 12px 12px;
+}
+.export-progress-box {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(14, 165, 233, 0.25);
+  background: rgba(240, 249, 255, 0.7);
+  border-radius: 8px;
+}
+.export-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: #0c4a6e;
+  margin-bottom: 6px;
+}
+.export-progress-text {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #0369a1;
 }
 .queue-placeholder .queue-hint {
   margin: 0;

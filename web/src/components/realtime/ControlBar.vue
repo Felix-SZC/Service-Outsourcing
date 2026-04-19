@@ -25,8 +25,8 @@
       <span>置信度阈值</span>
       <el-slider
         v-model="threshold"
-        :min="0.5"
-        :max="0.99"
+        :min="0"
+        :max="1"
         :step="0.01"
         style="width: 200px"
         @input="onTh"
@@ -51,7 +51,7 @@
 import { ref, watch } from 'vue'
 
 const props = defineProps({
-  threshold: { type: Number, default: 0.7 },
+  threshold: { type: Number, default: 0.3 },
   source: { type: String, default: 'demo.mp4' },
   detectEvery: { type: Number, default: 5 },
   running: { type: Boolean, default: false },

@@ -34,19 +34,27 @@ from ultralytics.utils.plotting import plot_images
 from ultralytics.utils import ops
 
 
+def submission_category(cls_id: float, nc: int) -> int:
+    """YOLO 类别 -> 提交 txt 第 6 列（按当前数据集类别空间，1-based）。"""
+    c = int(round(float(cls_id)))
+    if c < 0 or c >= nc:
+        raise ValueError(f"类别 id 越界: {c}，nc={nc}")
+    return c + 1
+
+
 def parse_args():
     p = argparse.ArgumentParser(description="在测试集上做滑窗推理并评估 YOLO 模型")
     # 与 test.py 保持一致的参数
     p.add_argument(
         "--weights",
         type=str,
-        default="runs/detect/yolo26!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!/yolo26n_p2_640sz_noNwD!!!0.44/weights/best.pt",
+        default="runs/detect/yolo26s-p2-mseaf_1280sz_reg_merge7_PRO12/weights/best.pt",
         help="权重路径，如 best.pt 或 last.pt",
     )
     p.add_argument(
         "--data",
         type=str,
-        default="VisDrone.yaml",
+        default="VisDrone_merge7.yaml",
         help="数据集配置（与训练一致）",
     )
     p.add_argument(
@@ -65,7 +73,7 @@ def parse_args():
     p.add_argument(
         "--imgsz",
         type=int,
-        default=640,
+        default=1280,
         help="每个滑窗块送入模型时的输入尺寸",
     )
     p.add_argument(
@@ -88,17 +96,18 @@ def parse_args():
     )
 
     # 新增滑窗相关参数
-    p.add_argument("--tile", type=int, default=1280, help="滑窗大小")
+    p.add_argument("--tile", type=int, default=1024, help="滑窗大小")
     p.add_argument("--overlap", type=float, default=0.5, help="滑窗重叠率，范围 [0, 0.9)")
     p.add_argument("--tile-conf", type=float, default=0.001, help="每个窗口推理时的 conf（建议低一些）")
     p.add_argument("--tile-iou", type=float, default=0.5, help="每个窗口内部 NMS 的 IoU")
     p.add_argument("--merge-iou", type=float, default=0.5, help="所有窗口结果合并时的按类 NMS IoU")
-    p.add_argument("--max-det", type=int, default=300, help="每图最终最大检测数")
+    p.add_argument("--max-det", type=int, default=1000, help="每图最终最大检测数")
     p.add_argument("--project", type=str, default="runs/detect", help="结果输出根目录")
     p.add_argument("--name", type=str, default=None, help="结果输出子目录名，默认按 split 自动命名")
     p.add_argument("--exist-ok", action="store_true", help="结果目录已存在时允许复用")
     p.add_argument("--plots", action="store_true", default=True, help="保存 PR/F1/P/R 曲线图（默认开启）")
     p.add_argument("--no-plots", dest="plots", action="store_false", help="关闭曲线图保存")
+    p.add_argument("--save-txt", action="store_true", help="保存 VisDrone 格式的提交结果，不进行评估")
     return p.parse_args()
 
 
@@ -269,6 +278,8 @@ def main():
 
     # 结果目录（风格对齐 runs/detect/val*）
     run_name = args.name or f"{args.split}_sliding"
+    if args.save_txt and not args.name:
+        run_name = "challenge_submission"
     save_dir = _increment_path(Path(args.project) / run_name, exist_ok=args.exist_ok)
     save_dir.mkdir(parents=True, exist_ok=True)
     with open(save_dir / "args.yaml", "w", encoding="utf-8") as f:
@@ -291,11 +302,49 @@ def main():
         sys.exit(1)
 
     print(
-        f"滑窗推理评估: split={args.split}, images={len(image_files)}, "
+        f"滑窗推理: split={args.split}, images={len(image_files)}, "
         f"tile={args.tile}, overlap={args.overlap}, imgsz={args.imgsz}, merge_iou={args.merge_iou}"
     )
     print(f"结果目录: {save_dir}")
 
+    # 如果是生成提交文件模式
+    if args.save_txt:
+        results_dir = save_dir / "results"
+        results_dir.mkdir(exist_ok=True)
+        nc_submit = int(data_yaml.get("nc") or len(data_yaml.get("names", {})) or 10)
+        print(
+            f"将为提交保存 txt 结果到: {results_dir}（按当前类别空间输出，第 6 列：YOLO 类号 0~{nc_submit - 1} -> 1~{nc_submit}）"
+        )
+        for i, img_path in enumerate(image_files, 1):
+            im = cv2.imread(str(img_path))
+            if im is None:
+                continue
+            boxes, scores, cls_ids = infer_one_image_tiled(model, im, args)
+
+            save_path = results_dir / f"{img_path.stem}.txt"
+            with open(save_path, "w", encoding="utf-8") as f:
+                if len(boxes) > 0:
+                    # VisDrone 格式: <bbox_left>,<bbox_top>,<bbox_width>,<bbox_height>,<score>,<object_category>,<truncation>,<occlusion>
+                    box_widths = boxes[:, 2] - boxes[:, 0]
+                    box_heights = boxes[:, 3] - boxes[:, 1]
+                    for j in range(len(boxes)):
+                        line = (
+                            f"{int(round(boxes[j, 0]))},"
+                            f"{int(round(boxes[j, 1]))},"
+                            f"{int(round(box_widths[j]))},"
+                            f"{int(round(box_heights[j]))},"
+                            f"{scores[j]:.5f},"
+                            f"{submission_category(cls_ids[j], nc_submit)},"
+                            "0,"  # truncation
+                            "0"  # occlusion
+                        )
+                        f.write(line + "\n")
+            if i % 100 == 0 or i == len(image_files):
+                print(f"  已保存 {i}/{len(image_files)}")
+        print(f"\n所有提交文件已生成完毕，保存在: {results_dir}")
+        return
+
+    # --- 以下为原始的评估模式 ---
     # 使用 DetMetrics 聚合指标（类别名来自 data.yaml）
     names = data_yaml.get("names", None)
     if isinstance(names, list):
